@@ -54,8 +54,19 @@ describe("validateAndNormalizeSize", () => {
     expect(result.error).toBe("Talla inválida")
   })
 
+  it("acepta tallas en letra y las normaliza", () => {
+    expect(validateAndNormalizeSize("M")).toEqual({ valid: true, size: "M", recoveredFromDate: false })
+    expect(validateAndNormalizeSize("xl")).toEqual({ valid: true, size: "XL", recoveredFromDate: false })
+    expect(validateAndNormalizeSize(" 2xl ")).toEqual({ valid: true, size: "2XL", recoveredFromDate: false })
+  })
+
+  it("acepta rangos de tallas en letra (medias y ropa)", () => {
+    expect(validateAndNormalizeSize("s/m")).toEqual({ valid: true, size: "S/M", recoveredFromDate: false })
+    expect(validateAndNormalizeSize("L - XL")).toEqual({ valid: true, size: "L/XL", recoveredFromDate: false })
+  })
+
   it("rechaza valores que no son tallas válidas", () => {
-    const result = validateAndNormalizeSize("XL")
+    const result = validateAndNormalizeSize("XLL")
     expect(result.valid).toBe(false)
     expect(result.error).toContain("¿Excel la convirtió en fecha?")
   })

@@ -7,13 +7,14 @@ vi.mock("@/server/repositories/brand.repository", () => ({
   findBrandById: vi.fn(),
   findBrandBySlug: vi.fn(),
   findActiveBrandsWithPublishedProducts: vi.fn(),
+  findPublishedProductColorFamiliesByBrand: vi.fn(),
   createBrandRecord: vi.fn(),
   updateBrandRecord: vi.fn(),
   deleteBrandRecord: vi.fn(),
 }))
 
 vi.mock("../store-settings.service", () => ({
-  getCatalogRules: vi.fn().mockResolvedValue({ hideImagelessProducts: true }),
+  getCatalogRules: vi.fn().mockResolvedValue({ hideImagelessProducts: true, groupColorsInCatalog: true }),
 }))
 
 import {
@@ -30,6 +31,7 @@ import {
   createBrandRecord,
   deleteBrandRecord,
   findActiveBrandsWithPublishedProducts,
+  findPublishedProductColorFamiliesByBrand,
   findBrandById,
   findBrandBySlug,
   findManyBrands,
@@ -191,6 +193,12 @@ describe("getStorefrontBrands", () => {
       { ...marca(), _count: { products: 12 } },
       { ...marca({ id: "brand_2", name: "Vans", slug: "vans" }), _count: { products: 1 } },
     ] as never)
+    vi.mocked(findPublishedProductColorFamiliesByBrand).mockResolvedValue(
+      [
+        ...Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, brandId: "brand_1", colorFamilyId: null })),
+        { id: "p-vans", brandId: "brand_2", colorFamilyId: null },
+      ] as never
+    )
 
     const result = await getStorefrontBrands()
 
@@ -199,6 +207,41 @@ describe("getStorefrontBrands", () => {
       expect.objectContaining({ slug: "new-balance", productCount: 12 }),
       expect.objectContaining({ slug: "vans", productCount: 1 }),
     ])
+  })
+
+  it("cuenta una sola vez los colores de un mismo modelo, como hace el catálogo", async () => {
+    // El caso reportado: 21 productos publicados que el catálogo muestra como 16 tarjetas.
+    vi.mocked(findActiveBrandsWithPublishedProducts).mockResolvedValue([
+      { ...marca({ id: "brand_sk", name: "Skechers", slug: "skechers" }), _count: { products: 21 } },
+    ] as never)
+    vi.mocked(findPublishedProductColorFamiliesByBrand).mockResolvedValue(
+      [
+        // 6 productos que son 1 solo modelo en 6 colores
+        ...Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, brandId: "brand_sk", colorFamilyId: "fam-1" })),
+        // 15 modelos sueltos
+        ...Array.from({ length: 15 }, (_, i) => ({ id: `s${i}`, brandId: "brand_sk", colorFamilyId: null })),
+      ] as never
+    )
+
+    const result = await getStorefrontBrands()
+
+    expect(result[0].productCount).toBe(16)
+  })
+
+  it("con la agrupación de colores apagada cuenta los registros, como el catálogo", async () => {
+    const { getCatalogRules } = await import("../store-settings.service")
+    vi.mocked(getCatalogRules).mockResolvedValueOnce({
+      hideImagelessProducts: true,
+      groupColorsInCatalog: false,
+    } as never)
+    vi.mocked(findActiveBrandsWithPublishedProducts).mockResolvedValue([
+      { ...marca({ id: "brand_sk", name: "Skechers", slug: "skechers" }), _count: { products: 21 } },
+    ] as never)
+
+    const result = await getStorefrontBrands()
+
+    expect(result[0].productCount).toBe(21)
+    expect(findPublishedProductColorFamiliesByBrand).not.toHaveBeenCalled()
   })
 })
 

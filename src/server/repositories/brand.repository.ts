@@ -26,6 +26,24 @@ export async function findActiveBrandsWithPublishedProducts(requireImage = false
   })
 }
 
+/**
+ * Familia de color de cada producto publicado, por marca. El catálogo colapsa los
+ * productos de una misma familia en una sola tarjeta, así que contar registros deja
+ * la tarjeta de la marca diciendo "21 productos" donde el catálogo muestra 16.
+ */
+export async function findPublishedProductColorFamiliesByBrand(requireImage = false): Promise<
+  { brandId: string; colorFamilyId: string | null; id: string }[]
+> {
+  return prisma.product.findMany({
+    where: {
+      isPublished: true,
+      brandId: { not: null },
+      ...(requireImage ? { images: { some: {} } } : {}),
+    },
+    select: { id: true, brandId: true, colorFamilyId: true },
+  }) as Promise<{ brandId: string; colorFamilyId: string | null; id: string }[]>
+}
+
 export async function findBrandBySlug(slug: string) {
   return prisma.brand.findUnique({ where: { slug } })
 }

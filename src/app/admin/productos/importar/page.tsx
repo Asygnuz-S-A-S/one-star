@@ -6,6 +6,7 @@ import {
   previewProductImportAction,
   applyProductImportAction,
 } from "./actions"
+import { CatalogTools } from "./CatalogTools"
 import type {
   ProductImportPreview,
   ProductImportApplyResult,
@@ -83,6 +84,8 @@ export default function ImportarProductosPage() {
         (no se guarda nada todavía); revísala y confirma para escribir los cambios. Los productos
         que ya gestiona el ERP nunca se modifican desde aquí.
       </p>
+
+      <CatalogTools />
 
       <div className="mb-6 max-w-3xl rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
         <p className="mb-2 font-medium text-gray-900">Stock por sede (columnas opcionales)</p>

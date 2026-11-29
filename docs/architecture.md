@@ -126,7 +126,7 @@ src/
   - No asume fila fija de notas: los datos arrancan en la fila inmediatamente siguiente a los encabezados, omitiendo solo filas vacías o notas explícitas sin SKU.
 - **Formato fila por talla**:
   - Un mismo SKU repetido en varias filas con tallas distintas se interpreta como SKU base y genera variantes `${sku}_${talla}` (ej. `VN0009QC6BT` con tallas 4.5, 5 genera `VN0009QC6BT_4.5`, `VN0009QC6BT_5`). Si el SKU ya contiene guion bajo (`_`), se respeta sin modificar.
-  - Normalización de tallas: "7.0" y "7" normalizan a la misma talla "7". Acepta números con medias tallas (.5), sufijos infantiles/juveniles (7I, 12J, 5B), "U" y "Única".
+  - Normalización de tallas: "7.0" y "7" normalizan a la misma talla "7". Acepta números con medias tallas (.5), sufijos infantiles/juveniles (7I, 12J, 5B), "U", "Única" y tallas en letra para ropa y medias (XS, S, M, L, XL, 2XL… y rangos `S/M`, `L-XL` → `L/XL`).
   - Detección de tallas convertidas en fecha por Excel: si la celda tiene formato `d.m` o es fecha de mes 5 con día entre 1 y 13, se recupera como `${día}.${mes}` (ej. 8 de mayo → "8.5") con advertencia en la vista previa. Cualquier otra fecha se rechaza con error claro.
   - Duplicados reales: mismo SKU y misma talla en dos filas genera error detallando ambas filas (`filas X e Y`).
 - **Alias y filtros de negocio**:
@@ -147,6 +147,8 @@ src/
   - Retrocompatibilidad estricta: archivos sin columnas de sede o con celdas en blanco para una tienda conservan intacto el inventario de esa sede; un `0` explícito sí fija `stock = 0` en esa sede.
   - El stock web (`Variant.stock` y `storeLocationId = null`) nunca se sobreescribe ni se suma con el stock de tiendas físicas.
   - Si una columna explícita de inventario por sede no corresponde a ninguna `StoreLocation` física existente, las filas procesables fallan la validación indicando la sede faltante (el importador Excel nunca crea sedes automáticamente).
+- **Exportar el catálogo actual (`GET /admin/productos/exportar`, `requireAdmin("inventory")`)**: botón "Descargar catálogo (.xlsx)" en la página de importar. Una fila por talla con SKU, nombre, marca, categoría, género, precios, talla, color, stock web, una columna `Stock <Sede>` por tienda física activa (en blanco si esa sede no tiene inventario cargado) y `Publicado`. Son los mismos encabezados que lee el importador: se edita y se vuelve a subir; reimportarlo sin cambios no modifica nada.
+- **Copiar stock web a las tiendas**: botón en la misma página (`copyWebStockToStoresAction`, `requireAdmin("inventory")`) y herramienta MCP `fijar_stock_tiendas` con `copiarStockWeb: true`. Deja en cada tienda física activa el `Variant.stock` de cada talla (todos los productos, también los no publicados, sin tarjetas de regalo). Nunca toca el stock web ni `Variant.stock`.
 
 #### Familias de productos por color
 
@@ -384,6 +386,10 @@ en Commerce Manager → Catálogo → Fuentes de datos → **Feed programado**.
   con un token equivocado, responde 404. El feed expone el catálogo con
   existencias, así que no puede quedar abierto por olvidar una variable.
 - Se cachea una hora en el borde (`s-maxage=3600`), tope de 5000 items.
+- Las fotos de Cloudinary se envían cuadradas con relleno blanco
+  (`c_pad,ar_1:1,b_white,w_1080`) porque las fotos de producto son horizontales y
+  los anuncios las recortan a 1:1 o 4:5. Las URLs que ya traen transformación o
+  no son de Cloudinary se envían igual.
 
 ### Validación
 Zod valida en la capa de `validators/` antes de llamar servicios. Los errores se devuelven tipados.
@@ -486,6 +492,8 @@ ANTHROPIC_API_KEY=...            # Sin esto, el chat responde "no disponible" en
 ANTHROPIC_MODEL=claude-sonnet-5  # Opcional; ya es el default
 
 # API del Asistente WhatsApp (n8n — ver /api/assistant/* y src/server/services/assistant-auth.service.ts)
+# GET /api/assistant/products acepta q, brand, gender, size, maxPrice, limit (1-5) y onSale=true
+# (solo productos en oferta: Black Week, descuentos por marca). salePrice != null = precio con descuento.
 ASSISTANT_API_KEY=...            # Clave requerida en x-assistant-key (sin ella los endpoints responden 503)
 ASSISTANT_RATE_LIMIT_PER_MIN=60  # Rate limit general por minuto (default: 60)
 ASSISTANT_PHONE_RATE_LIMIT_PER_MIN=30 # Rate limit por waPhone por minuto en rutas POST de leads (default: 30)

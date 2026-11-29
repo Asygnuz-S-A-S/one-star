@@ -15,6 +15,8 @@ const {
   formatMetaPrice,
   getMetaCatalogFeed,
   renderMetaCatalogXml,
+  toMetaSquareImage,
+  META_SQUARE_TRANSFORM,
 } = await import("../meta-catalog.service")
 
 const SITE = "https://tiendaonestar.com"
@@ -250,5 +252,24 @@ describe("getMetaCatalogFeed", () => {
     expect(feed.itemCount).toBe(0)
     expect(feed.xml).toContain("<channel>")
     expect(feed.xml).not.toContain("<item>")
+  })
+})
+
+describe("toMetaSquareImage", () => {
+  it("pide a Cloudinary la foto cuadrada con relleno blanco para que Meta no corte el producto", () => {
+    expect(
+      toMetaSquareImage("https://res.cloudinary.com/demo/image/upload/v123/one-star/productos/tenis.jpg")
+    ).toBe(
+      `https://res.cloudinary.com/demo/image/upload/${META_SQUARE_TRANSFORM}/v123/one-star/productos/tenis.jpg`
+    )
+    expect(toMetaSquareImage("https://res.cloudinary.com/demo/image/upload/one-star/tenis.jpg")).toBe(
+      `https://res.cloudinary.com/demo/image/upload/${META_SQUARE_TRANSFORM}/one-star/tenis.jpg`
+    )
+  })
+
+  it("no toca URLs que ya traen transformación ni las que no son de Cloudinary", () => {
+    const withTransform = "https://res.cloudinary.com/demo/image/upload/c_fill,w_800/v1/tenis.jpg"
+    expect(toMetaSquareImage(withTransform)).toBe(withTransform)
+    expect(toMetaSquareImage("https://tiendaonestar.com/img/tenis.jpg")).toBe("https://tiendaonestar.com/img/tenis.jpg")
   })
 })
