@@ -94,8 +94,22 @@ export interface SizeValidationResult {
  * - Medias tallas numéricas: 4, 4.5, 7.0 -> 7, 7.50 -> 7.5
  * - Sufijos permitidos: I, J, B (ej. 7I, 12J, 5B)
  * - Tallas únicas: "U", "Única"
+ * - Tallas en letra: S, M, L, XL, 2XL… y rangos S/M, L/XL
  * - Rechaza cualquier otro valor con mensaje descriptivo.
  */
+const LETTER_SIZE = "(?:XXXS|XXS|XS|S|M|L|XL|XXL|XXXL|[2-5]XL)"
+const LETTER_SIZE_RE = new RegExp(`^(${LETTER_SIZE})(?:\\s*[/-]\\s*(${LETTER_SIZE}))?$`)
+
+/**
+ * Normaliza tallas en letra: "m" → "M", "s/m" → "S/M", "L - XL" → "L/XL".
+ * Devuelve null si no es una talla en letra.
+ */
+export function normalizeLetterSize(raw: string): string | null {
+  const match = raw.trim().toUpperCase().match(LETTER_SIZE_RE)
+  if (!match) return null
+  return match[2] ? `${match[1]}/${match[2]}` : match[1]
+}
+
 export function validateAndNormalizeSize(
   raw: unknown,
   cellMeta?: { z?: string; t?: string }
@@ -160,6 +174,12 @@ export function validateAndNormalizeSize(
   const normKey = normalizeKey(str)
   if (normKey === "unica") {
     return { valid: true, size: "Única", recoveredFromDate: false }
+  }
+
+  // 3b. Tallas en letra (ropa y medias): S, M, L, XL, 2XL… y rangos como S/M o L-XL
+  const letterSize = normalizeLetterSize(str)
+  if (letterSize) {
+    return { valid: true, size: letterSize, recoveredFromDate: false }
   }
 
   // 4. Numérico con o sin sufijo (I, J, B)

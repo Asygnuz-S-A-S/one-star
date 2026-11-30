@@ -254,18 +254,19 @@ export async function updateOrderCustomerData(id: string, data: OrderCustomerDat
  * Usado para validar disponibilidad antes de crear un pedido.
  */
 /**
- * Stock de unas variantes en una tienda física. `tracked` es false si la tienda
- * no tiene inventario cargado (catálogo por Excel, sin ERP): ahí no hay con qué validar.
+ * Stock de unas variantes en una tienda física. Solo devuelve las tallas que SÍ
+ * tienen inventario cargado en esa tienda: una talla ausente no significa
+ * "agotada", significa "esta tienda no lleva el inventario de esta talla", y ahí
+ * no hay con qué validar (se cae al stock general). Medir si la tienda lleva
+ * inventario contándole todas las filas bloqueaba la recogida de cualquier talla
+ * sin cargar en cuanto la tienda tenía una sola fila.
  */
 export async function getStoreVariantsStock(storeLocationId: string, variantIds: string[]) {
-  const [tracked, levels] = await Promise.all([
-    prisma.inventoryLevel.count({ where: { storeLocationId } }),
-    prisma.inventoryLevel.findMany({
-      where: { storeLocationId, variantId: { in: variantIds } },
-      select: { variantId: true, stock: true },
-    }),
-  ])
-  return { tracked: tracked > 0, stockByVariant: new Map(levels.map((l) => [l.variantId, l.stock])) }
+  const levels = await prisma.inventoryLevel.findMany({
+    where: { storeLocationId, variantId: { in: variantIds } },
+    select: { variantId: true, stock: true },
+  })
+  return { stockByVariant: new Map(levels.map((l) => [l.variantId, l.stock])) }
 }
 
 export async function getVariantsStock(variantIds: string[]) {

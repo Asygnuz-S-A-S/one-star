@@ -100,6 +100,18 @@ describe("assistant.service", () => {
       expect(p).not.toHaveProperty("variants")
     })
 
+    it("con onSale filtra solo productos en oferta", async () => {
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValue({ products: [], total: 0, page: 1, totalPages: 0 } as unknown as Awaited<ReturnType<typeof productService.getProducts>>)
+
+      await searchAssistantProducts({ q: "converse", onSale: true, limit: 5 }, "https://tiendaonestar.com")
+      expect(spy.mock.calls[0][0]).toMatchObject({ isOnSaleOnly: true, q: "converse" })
+
+      await searchAssistantProducts({ q: "converse", limit: 5 }, "https://tiendaonestar.com")
+      expect(spy.mock.calls[1][0]).not.toHaveProperty("isOnSaleOnly")
+    })
+
     it("devuelve en price el precio vigente con descuento igual que checkAssistantStock", async () => {
       const saleProduct: productService.ProductDTO = {
         id: "prod-sale",

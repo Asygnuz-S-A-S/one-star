@@ -4,6 +4,7 @@ import {
   findBrandById,
   findBrandBySlug,
   findActiveBrandsWithPublishedProducts,
+  findPublishedProductColorFamiliesByBrand,
   createBrandRecord,
   updateBrandRecord,
   deleteBrandRecord,
@@ -103,9 +104,27 @@ export interface StorefrontBrandDTO extends BrandDTO {
 
 /** Marcas para el directorio público: activas y con productos publicados. */
 export async function getStorefrontBrands(): Promise<StorefrontBrandDTO[]> {
-  const { hideImagelessProducts } = await getCatalogRules()
+  const { hideImagelessProducts, groupColorsInCatalog } = await getCatalogRules()
   const brands = await findActiveBrandsWithPublishedProducts(hideImagelessProducts)
-  return brands.map((brand) => ({ ...mapToDTO(brand), productCount: brand._count.products }))
+  if (!groupColorsInCatalog) {
+    return brands.map((brand) => ({ ...mapToDTO(brand), productCount: brand._count.products }))
+  }
+
+  // El catálogo colapsa los colores de un mismo modelo en una tarjeta. La tarjeta de
+  // la marca tiene que contar lo mismo, o promete más modelos de los que luego se ven.
+  const rows = await findPublishedProductColorFamiliesByBrand(hideImagelessProducts)
+  const unidadesPorMarca = new Map<string, Set<string>>()
+  for (const row of rows) {
+    if (!row.brandId) continue
+    const unidades = unidadesPorMarca.get(row.brandId) ?? new Set<string>()
+    unidades.add(row.colorFamilyId ?? `product:${row.id}`)
+    unidadesPorMarca.set(row.brandId, unidades)
+  }
+
+  return brands.map((brand) => ({
+    ...mapToDTO(brand),
+    productCount: unidadesPorMarca.get(brand.id)?.size ?? brand._count.products,
+  }))
 }
 
 export async function createBrand(input: {

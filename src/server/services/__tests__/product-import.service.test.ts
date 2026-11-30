@@ -104,6 +104,7 @@ import {
   rowArrayToObject,
   MAX_FILE_SIZE_BYTES,
   MAX_CELL_LENGTH,
+  matchHeader,
 } from "../product-import.service"
 
 const COLUMNS = [
@@ -1440,5 +1441,18 @@ describe("Inventario por sede desde Excel", () => {
     expect(preview.summary.errors).toBe(1)
     expect(preview.rows[0].action).toBe("error")
     expect(preview.rows[0].message).toMatch(/inactiva/i)
+  })
+})
+
+
+describe("compatibilidad con el Excel que exporta el admin", () => {
+  it("reconoce todos los encabezados de la exportación, incluidas las columnas de stock por tienda", async () => {
+    const { CATALOG_EXPORT_BASE_HEADERS } = await import("../catalog-export.service")
+    for (const header of [...CATALOG_EXPORT_BASE_HEADERS, "Publicado"]) {
+      expect(matchHeader(header), header).not.toBeNull()
+    }
+    expect(matchHeader("Stock One Star Fundadores")).toBe("stockFundadores")
+    expect(matchHeader("Stock One Star Centro")).toBe("stockCentro")
+    expect(matchHeader("Stock One Star Unicentro")).toBe("stockUnicentro")
   })
 })

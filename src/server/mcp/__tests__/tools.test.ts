@@ -26,6 +26,9 @@ vi.mock("@/server/services/banner.service")
 vi.mock("@/server/services/top-banner.service")
 vi.mock("@/server/services/landing-section.service")
 vi.mock("@/server/services/media-asset.service")
+vi.mock("@/server/services/store-inventory.service")
+vi.mock("@/server/services/brand-discount.service")
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("@/server/storage/storage.container")
 vi.mock("@/server/validators/landing-section.validator", async () => {
   const { z } = await import("zod")
@@ -43,6 +46,9 @@ import { getStoreSettings } from "@/server/services/store-settings.service"
 import { getSiteContentForAdmin, getStorefrontSettings } from "@/server/services/site-content.service"
 import { getStoreLocations } from "@/server/services/store.service"
 import { getStorageAdapter } from "@/server/storage/storage.container"
+import { setPhysicalStoreStock } from "@/server/services/store-inventory.service"
+import { setBrandDiscount } from "@/server/services/brand-discount.service"
+import { requireAdmin } from "@/server/auth/require-admin"
 
 const byName = (name: string) => {
   const found = MCP_TOOLS.find((t) => t.name === name)
@@ -203,5 +209,33 @@ describe("herramientas MCP (solo Super Admin, sin edición de productos/stock)",
       "st1",
       expect.objectContaining({ name: "Centro", schedule: "L-S 9am a 8pm", erpId: "erp-1" })
     )
+  })
+
+  it("fijar_stock_tiendas exige Super Admin y solo toca el stock de tiendas físicas", async () => {
+    const def = MCP_TOOLS.find((t) => t.name === "fijar_stock_tiendas")
+    expect(def).toMatchObject({ area: "superadmin", readOnly: false, live: true })
+    expect(def?.description).toMatch(/NUNCA el stock web/)
+    vi.mocked(setPhysicalStoreStock).mockResolvedValue({ cantidad: 3, tiendas: 3, variantes: 10, actualizadas: 0, creadas: 30 })
+
+    await expect(byName("fijar_stock_tiendas")({ cantidad: 3 })).resolves.toMatchObject({ success: true, tiendas: 3, creadas: 30 })
+    expect(requireAdmin).toHaveBeenCalledWith("superadmin")
+    expect(setPhysicalStoreStock).toHaveBeenCalledWith({ cantidad: 3 })
+    await expect(byName("fijar_stock_tiendas")({ cantidad: -2 })).rejects.toThrow()
+  })
+
+  it("fijar_descuento_marca exige Super Admin y valida el porcentaje", async () => {
+    const def = MCP_TOOLS.find((t) => t.name === "fijar_descuento_marca")
+    expect(def).toMatchObject({ area: "superadmin", readOnly: false, live: true })
+    vi.mocked(setBrandDiscount).mockResolvedValue({
+      porcentaje: 15, marcas: 4, productos: 72, actualizados: 72, ejemplo: { precio: 476100, oferta: 404700 },
+    })
+
+    await expect(byName("fijar_descuento_marca")({ porcentaje: 15, marcaIds: ["vans"] })).resolves.toMatchObject({
+      success: true, porcentaje: 15, actualizados: 72,
+    })
+    expect(requireAdmin).toHaveBeenCalledWith("superadmin")
+    expect(setBrandDiscount).toHaveBeenCalledWith({ porcentaje: 15, marcaIds: ["vans"], respetarMayorDescuento: true })
+    await expect(byName("fijar_descuento_marca")({ porcentaje: 150, marcaIds: ["vans"] })).rejects.toThrow()
+    await expect(byName("fijar_descuento_marca")({ porcentaje: 15, marcaIds: [] })).rejects.toThrow()
   })
 })

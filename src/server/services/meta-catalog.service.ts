@@ -55,6 +55,24 @@ export function absoluteUrl(url: string, siteUrl: string): string {
   return `${siteUrl.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`
 }
 
+/**
+ * Las fotos de producto son horizontales (3:2 o 4:3) y los anuncios de Meta las recortan a
+ * cuadrado o 4:5, cortando el tenis. Para Cloudinary pedimos una versión cuadrada con relleno
+ * blanco (c_pad): el producto se ve completo. Otras URLs o las que ya traen transformación
+ * se dejan igual.
+ */
+export const META_SQUARE_TRANSFORM = "c_pad,ar_1:1,b_white,w_1080,f_jpg,q_auto"
+
+export function toMetaSquareImage(url: string): string {
+  const match = url.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.+)$/)
+  if (!match) return url
+  const [, prefix, rest] = match
+  const firstSegment = rest.split("/")[0]
+  // Ya trae transformación (p. ej. "c_fill,w_800"): no se toca.
+  if (/^[a-z]{1,3}_/.test(firstSegment) && !/^v\d+$/.test(firstSegment)) return url
+  return `${prefix}${META_SQUARE_TRANSFORM}/${rest}`
+}
+
 /** Meta corta la descripción en 5000 caracteres; se la mandamos ya recortada. */
 function buildDescription(product: MetaCatalogProductRow): string {
   const raw = product.description?.trim()
@@ -98,8 +116,8 @@ export function buildMetaCatalogItems(
       price: formatMetaPrice(basePrice),
       salePrice: hasSale ? formatMetaPrice(rawSalePrice) : null,
       link: `${siteUrl.replace(/\/+$/, "")}/productos/${product.slug}`,
-      imageLink: absoluteUrl(firstImage.url, siteUrl),
-      additionalImageLinks: restImages.map((image) => absoluteUrl(image.url, siteUrl)),
+      imageLink: toMetaSquareImage(absoluteUrl(firstImage.url, siteUrl)),
+      additionalImageLinks: restImages.map((image) => toMetaSquareImage(absoluteUrl(image.url, siteUrl))),
       brand: product.brand?.name ?? "One Star",
       productType: product.category?.name ?? "",
       gender: genderInfo?.gender ?? null,

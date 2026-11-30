@@ -22,8 +22,26 @@ const ACCENT_TEXT = {
   oneStarRed: "text-white",
 } as const
 
+const HERO_MEDIA_RETRIES = 3
+const HERO_MEDIA_RETRY_MS = 2000
+
 function CampaignMedia({ slide, priority }: { slide: CampaignHeroSlide; priority: boolean }) {
   const [mediaFailed, setMediaFailed] = useState(false)
+  // Una imagen recién subida a Cloudinary puede fallar unos segundos mientras genera sus
+  // versiones optimizadas: se reintenta antes de caer al fondo de respaldo.
+  const [attempt, setAttempt] = useState(0)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (retryTimer.current) clearTimeout(retryTimer.current)
+  }, [])
+  const handleMediaError = () => {
+    if (attempt >= HERO_MEDIA_RETRIES) {
+      setMediaFailed(true)
+      return
+    }
+    if (retryTimer.current) clearTimeout(retryTimer.current)
+    retryTimer.current = setTimeout(() => setAttempt((n) => n + 1), HERO_MEDIA_RETRY_MS * (attempt + 1))
+  }
   const mobileMedia = slide.mobileMedia ?? slide.tabletMedia ?? slide.desktopMedia
   const tabletMedia = slide.tabletMedia ?? slide.desktopMedia ?? mobileMedia
   const desktopMedia = slide.desktopMedia ?? slide.tabletMedia ?? mobileMedia
@@ -35,10 +53,10 @@ function CampaignMedia({ slide, priority }: { slide: CampaignHeroSlide; priority
   const tabletImageProps = tabletMedia ? imageProps(tabletMedia, 1280, 960) : null
   const desktopImageProps = desktopMedia ? imageProps(desktopMedia, 1920, 1080) : null
 
-  return mobileImageProps && !mediaFailed ? <picture className="hero-parallax absolute inset-0 -z-20" data-testid="editorial-hero-media">
+  return mobileImageProps && !mediaFailed ? <picture key={attempt} className="hero-parallax absolute inset-0 -z-20" data-testid="editorial-hero-media">
     {desktopImageProps && <source media="(min-width: 1024px)" srcSet={desktopImageProps.srcSet} />}
     {tabletImageProps && <source media="(min-width: 641px)" srcSet={tabletImageProps.srcSet} />}
-    <img {...mobileImageProps} alt={mobileMedia?.alt ?? ""} loading={priority ? "eager" : "lazy"} className="h-full w-full object-cover object-left md:object-[left_center]" onError={() => setMediaFailed(true)} />
+    <img {...mobileImageProps} alt={mobileMedia?.alt ?? ""} loading={priority ? "eager" : "lazy"} className="h-full w-full object-cover object-left md:object-[left_center]" onError={handleMediaError} />
   </picture> : <div className="absolute inset-0 -z-20 bg-[radial-gradient(circle_at_78%_40%,#4a4a4a_0,transparent_28%),linear-gradient(135deg,#1c1c1c,#2b2b2b_55%,#e31c23_180%)]" data-testid="editorial-hero-fallback" role="img" aria-label="Campaña One Star" />
 }
 

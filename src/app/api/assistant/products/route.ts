@@ -27,6 +27,7 @@ export async function GET(request: Request) {
     gender: searchParams.get("gender") ?? undefined,
     size: searchParams.get("size") ?? undefined,
     maxPrice: searchParams.get("maxPrice") ?? undefined,
+    onSale: searchParams.get("onSale") ?? undefined,
     limit: searchParams.get("limit") ?? undefined,
   }
 

@@ -106,6 +106,7 @@ export async function searchAssistantProducts(
     ...(query.gender ? { genero: query.gender } : {}),
     ...(query.size ? { talla: query.size } : {}),
     ...(query.maxPrice ? { precio_max: String(query.maxPrice) } : {}),
+    ...(query.onSale ? { isOnSaleOnly: true } : {}),
   }
 
   const result = await getProducts(filter, limit)
