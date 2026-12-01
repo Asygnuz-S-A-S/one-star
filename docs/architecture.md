@@ -419,6 +419,107 @@ Reglas:
   `ERPCatalogVariant.stockByLocation` y `IERPAdapter.listStockLocations?()`. Un ERP que no
   distinga sedes simplemente no los informa y la tienda sigue funcionando con el total.
 
+## Atribución de pauta y ROAS
+
+El problema que resuelve: Meta recibía las compras pero no podía amarrarlas a
+ningún clic de anuncio, así que el ROAS quedaba en blanco en el administrador de
+anuncios. No faltaba el evento, faltaban los identificadores del clic.
+
+**Dónde vive el dato.** La atribución se congela en el `Order` al momento de
+comprar (`attributionUtm*`, `webVisitorId`, `metaFbc`, `metaFbp`,
+`metaUserAgent`). Tres razones: el primer toque del `WebVisitor` se puede perder
+(cookie borrada, otro dispositivo), el webhook de pago corre sin navegador y no
+puede leer cookies, y sumar plata por campaña necesita un dato inmutable.
+`buildPurchaseAttribution` (`attribution.service.ts`) lo arma en la acción del
+checkout; si falla, el pedido se crea igual: medir no puede tumbar una compra.
+
+**El cruce es por id, no por nombre.** `attributionUtmId` viene de
+`utm_id={{campaign.id}}`, que Meta rellena solo. Los nombres de campaña se
+reescriben en el administrador de anuncios y se escriben con variaciones de
+mayúsculas; el id no cambia. Los anuncios deben llevar el parámetro de URL
+`utm_id={{campaign.id}}&utm_source=meta&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.id}}&utm_term={{adset.id}}`.
+
+**Dos canales, y cada pedido va por uno solo** (`meta-conversions.service.ts`):
+
+| Origen de la venta | `action_source` | Endpoint | Llave |
+|---|---|---|---|
+| Web | `website` | `/{pixelId}/events` | `fbc`, `fbp` |
+| Click-to-WhatsApp | `business_messaging` | `/{datasetId}/events` | `ctwa_clid` del lead |
+
+Mandar el mismo pedido por los dos lo contaría dos veces: la deduplicación por
+`event_id` solo existe en el canal de la web. En el de mensajería **Meta no
+deduplica** (lo dice su documentación), así que la guarda es nuestra:
+`claimMetaMessagingEvent` hace un UPDATE condicional sobre
+`metaMessagingEventAt: null` y solo se envía si esa escritura gana. Si el envío
+falla no se libera la guarda: un evento perdido se reenvía a mano mirando el log
+(`[meta-capi-wa]`), mientras que un duplicado infla los ingresos de la campaña y
+empuja a subirle presupuesto a una pauta que no está vendiendo.
+
+**Consentimiento.** `_fbc` y `_fbp` solo existen si la persona aceptó cookies y
+el píxel cargó, así que el consentimiento se respeta por construcción. El
+user-agent solo se guarda cuando hay alguno de los dos. Los UTM son datos
+propios y la analítica de la tienda ya los registra sin consentimiento.
+
+**Respaldo del `fbc`.** Un bloqueador de anuncios tumba el píxel aunque la
+persona haya aceptado cookies, y ahí se pierde el `_fbc`. Por eso el servidor
+arma su propio `fbc` desde el `fbclid` (formato `fb.1.<ms>.<fbclid>`) y lo
+guarda en `WebVisitor.metaFbc`, solo con consentimiento. La cookie le gana al
+respaldo porque el píxel la refresca con cada clic nuevo. A diferencia de los
+UTM, **el `fbc` no es de primer toque**: Meta solo empareja dentro de los 7 días
+siguientes al clic, así que conservar el primero para siempre lo dejaría vencido
+justo cuando la persona vuelve por otro anuncio y compra. Se reemplaza cuando
+llega un `fbclid` distinto.
+
+**Credenciales** (todas en `StoreSettings`, nunca en el cliente):
+`metaPixelId` + `metaAccessToken` (píxel y conversiones web),
+`metaWhatsappDatasetId` + `metaWhatsappBusinessId` + `metaMessagingToken`
+(mensajería; el token necesita `whatsapp_business_manage_events` con acceso
+avanzado), y `metaAdAccountId` + `metaMarketingToken` (inversión, permiso
+`ads_read`). Si faltan, el canal correspondiente no envía nada y lo registra.
+Se cargan en **Admin → Integraciones → Marketing**; los tokens y los ids de
+WhatsApp son de solo escritura y el admin solo ve `••••1234`.
+
+**El `fbclid` y el consentimiento.** `/api/track` lee la cookie
+`onestar_cookie_consent`: sin `accepted` no guarda nada del clic, y con
+`rejected` borra el `WebVisitor.metaFbc` que hubiera. En la primera visita el hit
+de aterrizaje sale *antes* de que la persona conteste el banner, así que
+`WebAnalytics` guarda en memoria (nunca en el dispositivo) la URL de aterrizaje
+con su `fbclid` y la hora del clic, y la reenvía con `replay: "consent"` cuando
+llega `onestar_cookie_consent_changed`. El reenvío no crea `WebEvent` (la vista
+ya contó) ni vuelve a escribir UTM, y el `fbc` lleva la hora del clic que manda
+el navegador, acotada a los últimos 7 días. Aceptar, rechazar y volver a aceptar
+deja el mismo valor.
+
+**Inversión (API de Marketing).** `meta-insights.service.ts` pide
+`/act_<cuenta>/insights` con `level=campaign` y `time_increment=1` (token en la
+cabecera `Authorization`, nunca en la URL ni en los logs; timeout de 8 s; como
+mucho 20 páginas y solo sigue `paging.next` hacia `graph.facebook.com`). El
+gasto llega como texto en la moneda de la cuenta (`account_currency`), que se
+guarda tal cual. `syncAdSpend()` (`ad-spend.service.ts`) re-baja los últimos 30
+días y hace upsert por `[adAccountId, campaignId, date]`: re-sincronizar
+sobrescribe, nunca suma. Si la descarga llegó completa, borra del rango los días
+que Meta dejó de reportar (gasto reajustado a cero). Se dispara con el botón
+«Sincronizar inversión» (Analítica e Integraciones, solo Super Admin); todavía
+no hay sincronización programada.
+
+**ROAS en `/admin/analitica`.** `findCampaignRevenue` agrupa `Order` por
+`attributionUtmId`: solo ventas reales (`paymentStatus = APPROVED`, no
+`CANCELLED`), cortadas por `paidAt`. Ingresos e inversión usan la misma ventana
+en días calendario de Colombia (`lib/analytics/campaign-window.ts`), no "las
+últimas 24 h" del resto del panel. Ninguna fila se descarta: campaña con gasto y
+sin ventas = ROAS 0; inversión en cero = ROAS vacío (nunca se divide por cero);
+ventas con un `utm_id` sin gasto = «sin inversión cruzada»; ventas con
+`utm_campaign` pero sin `utm_id` = «sin utm_id» (enlace mal etiquetado); sin
+nada = «Directo / sin campaña». Si la cuenta publicitaria no está en COP, esa
+fila no calcula ROAS en vez de dividir monedas distintas.
+
+**UTM normalizadas.** `readUtm()` guarda `utm_source`, `utm_medium`,
+`utm_campaign` y `utm_id` en minúsculas y con espacios colapsados
+(`Cyber_Monday` = `cyber_monday`); `utm_content` y `utm_term` quedan tal cual
+porque pueden ser ids sensibles a mayúsculas. La migración
+`20261130030000_normalizar_utm_visitantes` aplicó lo mismo al histórico de
+`WebVisitor`.
+
 ## Variables de Entorno Requeridas
 
 > Inventario completo y comentado: **`.env.example`** (versionado).
@@ -460,7 +561,7 @@ ERP_CATALOG_WRITES_ENABLED="false" # Fail-closed: habilitar solo tras validar dr
 DISABLE_INTERNAL_CRON=""          # "1" apaga los cron internos; usar solo con disparador externo
 CRON_SECRET=""                    # (opcional) Protege /api/cron/sync-erp para disparadores externos
 
-# Marketing / Meta (píxel y API de Conversiones se configuran en /admin/integraciones)
+# Marketing / Meta (píxel, conversiones, mensajería e inversión se configuran en /admin/integraciones; no usan variables)
 META_CATALOG_TOKEN=""             # OBLIGATORIA para el feed: /api/meta/catalogo exige ?token=<valor>; sin ella responde 404
 
 # Correos transaccionales (Resend — ver src/server/email/)

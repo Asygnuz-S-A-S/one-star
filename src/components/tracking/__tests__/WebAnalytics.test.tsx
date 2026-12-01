@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { isAdminPath, sendHit } from "../WebAnalytics"
+import { consentReplayFor, hasFbclid, isAdminPath, sendHit } from "../WebAnalytics"
 
 describe("WebAnalytics tracking logic", () => {
   let mockSendBeacon: ReturnType<typeof vi.fn>
@@ -99,6 +99,60 @@ describe("WebAnalytics tracking logic", () => {
       expect(() => {
         sendHit("/checkout", "", "")
       }).not.toThrow()
+    })
+  })
+})
+
+describe("WebAnalytics — reenvío del clic al decidir sobre cookies", () => {
+  const pending = { path: "/hombre", query: "fbclid=IwAR2xYz_abc-123", clickedAt: 1_800_000_000_000 }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("detecta el fbclid en el query", () => {
+    expect(hasFbclid("utm_source=meta&fbclid=abc")).toBe(true)
+    expect(hasFbclid("utm_source=meta")).toBe(false)
+  })
+
+  it("al aceptar reenvía la URL de aterrizaje con la hora del clic", () => {
+    expect(consentReplayFor("accepted", pending, "/productos/tenis")).toEqual({
+      path: "/hombre",
+      query: "fbclid=IwAR2xYz_abc-123",
+      replay: { replay: "consent", clickedAt: 1_800_000_000_000 },
+    })
+  })
+
+  it("al aceptar sin un clic pendiente no manda nada", () => {
+    expect(consentReplayFor("accepted", null, "/hombre")).toBeNull()
+  })
+
+  it("al rechazar avisa desde la página actual, sin query, para que se borre", () => {
+    expect(consentReplayFor("rejected", pending, "/carrito")).toEqual({
+      path: "/carrito",
+      query: "",
+      replay: { replay: "consent" },
+    })
+  })
+
+  it("ignora eventos que no son una decisión", () => {
+    expect(consentReplayFor(undefined, pending, "/")).toBeNull()
+    expect(consentReplayFor("talvez", pending, "/")).toBeNull()
+  })
+
+  it("el reenvío viaja marcado para que el servidor no cuente otra vista", async () => {
+    const sendBeacon = vi.fn().mockReturnValue(true)
+    vi.stubGlobal("navigator", { sendBeacon })
+
+    sendHit("/hombre", "fbclid=IwAR2xYz_abc-123", "", { replay: "consent", clickedAt: 1_800_000_000_000 })
+
+    const payload = JSON.parse(await (sendBeacon.mock.calls[0][1] as Blob).text())
+    expect(payload).toEqual({
+      path: "/hombre",
+      query: "fbclid=IwAR2xYz_abc-123",
+      referrer: null,
+      replay: "consent",
+      clickedAt: 1_800_000_000_000,
     })
   })
 })

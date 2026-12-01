@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("server-only", () => ({}))
-vi.mock("next/headers", () => ({ headers: vi.fn().mockResolvedValue(new Headers()) }))
+vi.mock("next/headers", () => ({
+  headers: vi.fn().mockResolvedValue(new Headers()),
+  cookies: vi.fn().mockResolvedValue({ get: () => undefined }),
+}))
 vi.mock("@/lib/auth", () => ({
   auth: { api: { getSession: vi.fn() } },
 }))

@@ -5,7 +5,10 @@ import {
   ANALYTICS_WINDOWS,
   getAnalyticsDashboard,
   parseAnalyticsWindow,
+  type CampaignRoasReport,
+  type CampaignRoasRow,
 } from "@/server/services/web-analytics.service"
+import SyncAdSpendButton from "@/components/admin/SyncAdSpendButton"
 
 export const metadata: Metadata = {
   title: "Analítica | Admin One Star",
@@ -75,6 +78,183 @@ function Tabla({ filas }: { filas: { clave: string; etiqueta: React.ReactNode; v
         </li>
       ))}
     </ul>
+  )
+}
+
+const formatoRoas = new Intl.NumberFormat("es-CO", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+const formatoFechaHora = new Intl.DateTimeFormat("es-CO", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "America/Bogota",
+})
+
+/** Pesos sin decimales; otra moneda (la cuenta de Meta puede no estar en COP) con dos. */
+function dinero(valor: number, moneda = "COP"): string {
+  try {
+    return new Intl.NumberFormat("es-CO", {
+      style: "currency",
+      currency: moneda,
+      maximumFractionDigits: moneda === "COP" ? 0 : 2,
+    }).format(valor)
+  } catch {
+    return `${numero.format(valor)} ${moneda}`
+  }
+}
+
+function roasTexto(roas: number | null): string {
+  return roas === null ? "—" : `${formatoRoas.format(roas)}x`
+}
+
+const ETIQUETA_ESTADO: Partial<Record<CampaignRoasRow["status"], { texto: string; ayuda: string }>> = {
+  "sin-ventas": {
+    texto: "Sin ventas",
+    ayuda: "Hubo inversión en la ventana y ninguna venta pagada atribuida a la campaña.",
+  },
+  "sin-inversion": {
+    texto: "Sin inversión cruzada",
+    ayuda:
+      "Ventas con un utm_id que no aparece en la inversión sincronizada: enlace de otra cuenta, mal etiquetado o tráfico orgánico.",
+  },
+  "sin-utm-id": {
+    texto: "Sin utm_id",
+    ayuda: "El enlace traía utm_campaign pero no utm_id: no se puede cruzar con la inversión.",
+  },
+}
+
+function RoasPorCampana({ reporte }: { reporte: CampaignRoasReport }) {
+  if (reporte.failed) {
+    return (
+      <Vacio>
+        No se pudo calcular el ROAS en este momento. El resto del panel no se afecta; revisa el
+        registro del servidor.
+      </Vacio>
+    )
+  }
+
+  if (!reporte.configured) {
+    return (
+      <Vacio>
+        Falta conectar la cuenta publicitaria de Meta: el ID de la cuenta y un token con permiso{" "}
+        <code className="rounded bg-black/5 px-1.5 py-0.5 text-xs dark:bg-white/10">ads_read</code>. Se
+        configuran en{" "}
+        <Link href="/admin/integraciones" className="font-semibold underline">
+          Integraciones → Marketing
+        </Link>
+        .
+      </Vacio>
+    )
+  }
+
+  const { totals } = reporte
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="font-montserrat text-xs text-[#4A4A4A] dark:text-white/60">
+          {reporte.lastSyncedAt
+            ? `Inversión sincronizada por última vez: ${formatoFechaHora.format(reporte.lastSyncedAt)}.`
+            : "Todavía no se ha sincronizado la inversión."}
+        </p>
+        <SyncAdSpendButton />
+      </div>
+
+      {reporte.rows.length === 0 ? (
+        <Vacio>
+          Sin inversión ni ventas atribuidas en esta ventana. Si hay campañas activas, sincroniza la
+          inversión.
+        </Vacio>
+      ) : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Tarjeta titulo="Inversión" valor={dinero(totals.spend)} pie="Campañas con gasto en COP" />
+            <Tarjeta
+              titulo="Ingresos atribuidos"
+              valor={dinero(totals.attributedRevenue)}
+              pie={`${numero.format(totals.attributedOrders)} pedidos de campañas con inversión`}
+            />
+            <Tarjeta
+              titulo="ROAS"
+              valor={roasTexto(totals.roas)}
+              pie={
+                totals.currencyMismatch
+                  ? "Hay inversión en otra moneda que quedó por fuera"
+                  : "Ingresos atribuidos / inversión"
+              }
+            />
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left">
+              <thead>
+                <tr className="border-b border-black/10 font-montserrat text-[11px] uppercase tracking-wider text-[#4A4A4A] dark:border-white/10 dark:text-white/60">
+                  <th className="py-2 pr-4 font-semibold">Campaña</th>
+                  <th className="px-3 py-2 text-right font-semibold">Inversión</th>
+                  <th className="px-3 py-2 text-right font-semibold">Ingresos</th>
+                  <th className="px-3 py-2 text-right font-semibold">Pedidos</th>
+                  <th className="py-2 pl-3 text-right font-semibold">ROAS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-black/5 font-montserrat text-sm dark:divide-white/10">
+                {reporte.rows.map((fila) => {
+                  const estado = ETIQUETA_ESTADO[fila.status]
+                  return (
+                    <tr key={fila.key}>
+                      <td className="py-2.5 pr-4">
+                        <p className="font-semibold text-[#1C1C1C] dark:text-white">{fila.campaign}</p>
+                        <p className="text-xs text-[#4A4A4A] dark:text-white/60">
+                          {fila.campaignId ? `id ${fila.campaignId}` : null}
+                          {estado && (
+                            <span
+                              title={estado.ayuda}
+                              className="ml-2 inline-block rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
+                            >
+                              {estado.texto}
+                            </span>
+                          )}
+                          {fila.currencyMismatch && (
+                            <span
+                              title="La inversión está en otra moneda que las ventas: no se calcula ROAS."
+                              className="ml-2 inline-block rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-semibold text-[#4A4A4A] dark:bg-white/10 dark:text-white/70"
+                            >
+                              Inversión en {fila.currency}
+                            </span>
+                          )}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-[#4A4A4A] dark:text-white/80">
+                        {fila.spend === null ? "—" : dinero(fila.spend, fila.currency ?? "COP")}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-barlow font-bold text-[#1C1C1C] dark:text-white">
+                        {dinero(fila.revenue)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-[#4A4A4A] dark:text-white/80">
+                        {numero.format(fila.orders)}
+                      </td>
+                      <td className="py-2.5 pl-3 text-right">
+                        <span
+                          className={`inline-block rounded-full px-2 py-0.5 font-barlow text-xs font-bold ${
+                            fila.roas === null
+                              ? "bg-black/5 text-[#4A4A4A] dark:bg-white/10 dark:text-white/60"
+                              : fila.roas >= 1
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                : "bg-red-500/15 text-red-700 dark:text-red-300"
+                          }`}
+                        >
+                          {roasTexto(fila.roas)}
+                        </span>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -216,6 +396,13 @@ export default async function AdminAnaliticaPage({ searchParams }: PageProps) {
             </table>
           </div>
         )}
+      </Panel>
+
+      <Panel
+        titulo="Inversión y ROAS por campaña (Meta)"
+        descripcion="Ventas pagadas atribuidas a cada campaña por su utm_id, contra lo invertido en Meta. Días calendario de Colombia: la ventana «Hoy» empieza a medianoche."
+      >
+        <RoasPorCampana reporte={datos.campaignRoas} />
       </Panel>
 
       <div className="grid gap-4 lg:grid-cols-2">

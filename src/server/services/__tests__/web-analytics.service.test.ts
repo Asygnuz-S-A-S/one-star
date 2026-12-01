@@ -14,8 +14,17 @@ const findProductsViewedNotPurchased = vi.fn()
 const findTopSearches = vi.fn()
 const findTrafficSources = vi.fn()
 const findUtmCampaignPerformance = vi.fn()
+const findCampaignRevenue = vi.fn()
+const replaceVisitorMetaFbc = vi.fn()
+const getAdSpendOverview = vi.fn()
+
+vi.mock("@/server/services/ad-spend.service", () => ({
+  getAdSpendOverview: (...args: unknown[]) => getAdSpendOverview(...args),
+}))
 
 vi.mock("@/server/repositories/web-analytics.repository", () => ({
+  findCampaignRevenue: (...args: unknown[]) => findCampaignRevenue(...args),
+  replaceVisitorMetaFbc: (...args: unknown[]) => replaceVisitorMetaFbc(...args),
   upsertWebVisitor: (...args: unknown[]) => upsertWebVisitor(...args),
   createWebEvent: (...args: unknown[]) => createWebEvent(...args),
   deleteWebEventsOlderThan: (...args: unknown[]) => deleteWebEventsOlderThan(...args),
@@ -41,6 +50,9 @@ const {
   DEFAULT_ANALYTICS_WINDOW,
   getAnalyticsDashboard,
   parseAnalyticsWindow,
+  buildCampaignRoas,
+  getCampaignRoasReport,
+  readUtm,
 } = await import("../web-analytics.service")
 
 const UUID = "0b5f5a6e-61f2-4f0e-9d0e-2f1f4b9a7c31"
@@ -59,6 +71,11 @@ beforeEach(() => {
   findTopSearches.mockReset().mockResolvedValue([])
   findTrafficSources.mockReset().mockResolvedValue([])
   findUtmCampaignPerformance.mockReset().mockResolvedValue([])
+  findCampaignRevenue.mockReset().mockResolvedValue([])
+  replaceVisitorMetaFbc.mockReset().mockResolvedValue(true)
+  getAdSpendOverview
+    .mockReset()
+    .mockResolvedValue({ configured: false, lastSyncedAt: null, campaigns: [] })
 })
 
 afterEach(() => {
@@ -331,5 +348,357 @@ describe("getAnalyticsDashboard", () => {
     await getAnalyticsDashboard()
 
     expect(findAnalyticsSummary).toHaveBeenCalledWith(DEFAULT_ANALYTICS_WINDOW)
+  })
+})
+
+describe("readUtm — normalización", () => {
+  it("baja a minúsculas y colapsa espacios en las llaves, sin tocar content ni term", () => {
+    expect(
+      readUtm(
+        "?utm_source=Facebook&utm_medium=Paid%20%20Social&utm_campaign=Cyber_Monday" +
+          "&utm_content=AdX_1&utm_term=Term_A&utm_id=%20120200000000001%20",
+      ),
+    ).toEqual({
+      source: "facebook",
+      medium: "paid social",
+      campaign: "cyber_monday",
+      content: "AdX_1",
+      term: "Term_A",
+      id: "120200000000001",
+    })
+  })
+
+  it("Cyber_Monday y cyber_monday quedan como la misma campaña", () => {
+    expect(readUtm("utm_campaign=Cyber_Monday").campaign).toBe(
+      readUtm("utm_campaign=cyber_monday").campaign,
+    )
+  })
+
+  it("un valor vacío o de puros espacios cuenta como ausente", () => {
+    expect(readUtm("?utm_campaign=%20%20&utm_id=").campaign).toBeNull()
+    expect(readUtm("?utm_campaign=%20%20&utm_id=").id).toBeNull()
+  })
+
+  it("manda el utm_id al visitante", async () => {
+    await trackWebHit({
+      path: "/",
+      query: "?utm_source=meta&utm_id=120200000000001",
+      visitorCookie: UUID,
+      sessionCookie: OTHER_UUID,
+    })
+
+    expect(upsertWebVisitor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        utm: expect.objectContaining({ source: "meta", id: "120200000000001" }),
+      }),
+    )
+  })
+})
+
+describe("trackWebHit — respaldo del fbc", () => {
+  const FBCLID = "IwAR2xYz_abc-123DEF"
+  const NOW = new Date("2026-11-30T20:00:00.000Z")
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+
+  function hit(overrides: Partial<Parameters<typeof trackWebHit>[0]> = {}) {
+    return trackWebHit({
+      path: "/hombre",
+      query: `?utm_source=meta&fbclid=${FBCLID}`,
+      visitorCookie: UUID,
+      sessionCookie: OTHER_UUID,
+      cookieConsent: "accepted",
+      ...overrides,
+    })
+  }
+
+  it("con consentimiento arma el fbc con la hora del clic y lo guarda", async () => {
+    await hit()
+
+    expect(replaceVisitorMetaFbc).toHaveBeenCalledWith(
+      "visitor-1",
+      null,
+      `fb.1.${NOW.getTime()}.${FBCLID}`,
+    )
+    expect(createWebEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it("sin consentimiento no guarda nada del clic", async () => {
+    await hit({ cookieConsent: null })
+    await hit({ cookieConsent: "cualquier-cosa" })
+
+    expect(replaceVisitorMetaFbc).not.toHaveBeenCalled()
+  })
+
+  it("ignora un fbclid con caracteres que Meta no usa", async () => {
+    await hit({ query: "?fbclid=<script>" })
+
+    expect(replaceVisitorMetaFbc).not.toHaveBeenCalled()
+  })
+
+  it("no reescribe si el fbclid es el mismo que ya estaba guardado", async () => {
+    upsertWebVisitor.mockResolvedValue({ id: "visitor-1", metaFbc: `fb.1.1700000000000.${FBCLID}` })
+
+    await hit()
+
+    expect(replaceVisitorMetaFbc).not.toHaveBeenCalled()
+  })
+
+  it("reemplaza ante un clic nuevo: el fbc NO es de primer toque", async () => {
+    const viejo = "fb.1.1700000000000.IwARviejo_clic"
+    upsertWebVisitor.mockResolvedValue({ id: "visitor-1", metaFbc: viejo })
+
+    await hit()
+
+    expect(replaceVisitorMetaFbc).toHaveBeenCalledWith(
+      "visitor-1",
+      viejo,
+      `fb.1.${NOW.getTime()}.${FBCLID}`,
+    )
+  })
+
+  it("al rechazar cookies borra el fbc guardado", async () => {
+    const guardado = `fb.1.1700000000000.${FBCLID}`
+    upsertWebVisitor.mockResolvedValue({ id: "visitor-1", metaFbc: guardado })
+
+    await hit({ cookieConsent: "rejected" })
+
+    expect(replaceVisitorMetaFbc).toHaveBeenCalledWith("visitor-1", guardado, null)
+  })
+
+  it("al rechazar sin nada guardado no escribe", async () => {
+    await hit({ cookieConsent: "rejected" })
+
+    expect(replaceVisitorMetaFbc).not.toHaveBeenCalled()
+  })
+
+  it("si guardar el fbc falla, la vista se registra igual", async () => {
+    replaceVisitorMetaFbc.mockRejectedValue(new Error("base caída"))
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const result = await hit()
+
+    expect(result.eventId).toBe("event-1")
+    expect(consoleError).toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+
+  describe("reenvío al aceptar cookies", () => {
+    it("no cuenta otra vista ni vuelve a escribir UTM ni aterrizaje", async () => {
+      const result = await hit({ cookieConsent: "accepted", consentReplay: true, visitorCookie: null })
+
+      expect(result.eventId).toBeNull()
+      expect(createWebEvent).not.toHaveBeenCalled()
+      expect(upsertWebVisitor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          landingPath: null,
+          referrer: null,
+          utm: { source: null, medium: null, campaign: null, content: null, term: null, id: null },
+        }),
+      )
+    })
+
+    it("usa el instante del aterrizaje que manda el navegador, no el de aceptar", async () => {
+      const aterrizaje = NOW.getTime() - 4 * 60 * 1000
+
+      await hit({ consentReplay: true, clickedAt: aterrizaje })
+
+      expect(replaceVisitorMetaFbc).toHaveBeenCalledWith(
+        "visitor-1",
+        null,
+        `fb.1.${aterrizaje}.${FBCLID}`,
+      )
+    })
+
+    it("descarta un instante futuro o de hace más de 7 días", async () => {
+      await hit({ consentReplay: true, clickedAt: NOW.getTime() + 60_000 })
+      await hit({ consentReplay: true, clickedAt: NOW.getTime() - 8 * 24 * 60 * 60 * 1000 })
+
+      for (const call of replaceVisitorMetaFbc.mock.calls) {
+        expect(call[2]).toBe(`fb.1.${NOW.getTime()}.${FBCLID}`)
+      }
+    })
+
+    it("una vista normal ignora el instante que mande el navegador", async () => {
+      await hit({ clickedAt: NOW.getTime() - 60_000 })
+
+      expect(replaceVisitorMetaFbc).toHaveBeenCalledWith(
+        "visitor-1",
+        null,
+        `fb.1.${NOW.getTime()}.${FBCLID}`,
+      )
+    })
+  })
+})
+
+describe("buildCampaignRoas", () => {
+  const spend = (campaignId: string, amount: number, extra: Record<string, unknown> = {}) => ({
+    campaignId,
+    campaignName: `Campaña ${campaignId}`,
+    spend: amount,
+    impressions: 1000,
+    clicks: 10,
+    currency: "COP",
+    ...extra,
+  })
+
+  it("cruza por id de campaña y calcula ingresos / inversión", () => {
+    const { rows, totals } = buildCampaignRoas(
+      [{ utmId: "111", campaign: "nombre_viejo", orders: 3, revenue: 450_000 }],
+      [spend("111", 150_000, { campaignName: "Black Week" })],
+    )
+
+    expect(rows).toEqual([
+      {
+        key: "id:111",
+        campaignId: "111",
+        campaign: "Black Week",
+        spend: 150_000,
+        currency: "COP",
+        revenue: 450_000,
+        orders: 3,
+        roas: 3,
+        status: "cruzada",
+        currencyMismatch: false,
+      },
+    ])
+    expect(totals).toEqual({
+      spend: 150_000,
+      attributedRevenue: 450_000,
+      attributedOrders: 3,
+      roas: 3,
+      currencyMismatch: false,
+    })
+  })
+
+  it("una campaña con inversión y sin ventas aparece con ROAS 0", () => {
+    const { rows } = buildCampaignRoas([], [spend("222", 80_000)])
+
+    expect(rows[0]).toMatchObject({ status: "sin-ventas", revenue: 0, orders: 0, roas: 0 })
+  })
+
+  it("inversión en cero o ausente: ROAS null, nunca división por cero, y la fila se muestra", () => {
+    const { rows, totals } = buildCampaignRoas(
+      [
+        { utmId: "333", campaign: null, orders: 1, revenue: 90_000 },
+        { utmId: "444", campaign: "organico", orders: 2, revenue: 60_000 },
+      ],
+      [spend("333", 0)],
+    )
+
+    expect(rows.find((row) => row.campaignId === "333")).toMatchObject({
+      status: "cruzada",
+      spend: 0,
+      roas: null,
+    })
+    expect(rows.find((row) => row.campaignId === "444")).toMatchObject({
+      status: "sin-inversion",
+      campaign: "organico",
+      spend: null,
+      roas: null,
+    })
+    expect(totals.roas).toBeNull()
+  })
+
+  it("marca sin utm_id y deja lo directo de último, sin descartar nada", () => {
+    const { rows } = buildCampaignRoas(
+      [
+        { utmId: null, campaign: null, orders: 5, revenue: 900_000 },
+        { utmId: null, campaign: "newsletter", orders: 1, revenue: 30_000 },
+        { utmId: "555", campaign: null, orders: 1, revenue: 20_000 },
+      ],
+      [spend("111", 10_000)],
+    )
+
+    expect(rows.map((row) => [row.status, row.campaign])).toEqual([
+      ["sin-ventas", "Campaña 111"],
+      ["sin-inversion", "utm_id 555"],
+      ["sin-utm-id", "newsletter"],
+      ["directo", "Directo / sin campaña"],
+    ])
+  })
+
+  it("no divide ingresos en COP entre inversión en otra moneda", () => {
+    const { rows, totals } = buildCampaignRoas(
+      [{ utmId: "666", campaign: null, orders: 1, revenue: 400_000 }],
+      [spend("666", 100, { currency: "USD" }), spend("777", 50_000)],
+    )
+
+    expect(rows.find((row) => row.campaignId === "666")).toMatchObject({
+      roas: null,
+      currencyMismatch: true,
+      currency: "USD",
+    })
+    expect(totals).toMatchObject({ spend: 50_000, attributedRevenue: 0, currencyMismatch: true })
+  })
+
+  it("si una campaña llega en dos monedas, suma y no calcula ROAS", () => {
+    const { rows } = buildCampaignRoas(
+      [],
+      [spend("888", 100), spend("888", 50, { currency: "USD", campaignName: null })],
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ spend: 150, currencyMismatch: true, roas: null })
+  })
+
+  it("ordena por inversión de mayor a menor", () => {
+    const { rows } = buildCampaignRoas([], [spend("1", 10), spend("2", 30), spend("3", 20)])
+
+    expect(rows.map((row) => row.campaignId)).toEqual(["2", "3", "1"])
+  })
+})
+
+describe("getCampaignRoasReport", () => {
+  it("cruza las ventas con la inversión de la misma ventana", async () => {
+    const now = new Date("2026-12-01T01:00:00.000Z")
+    const lastSyncedAt = new Date("2026-11-30T18:00:00.000Z")
+    findCampaignRevenue.mockResolvedValue([
+      { utmId: "111", campaign: "bw", orders: 2, revenue: 300_000 },
+    ])
+    getAdSpendOverview.mockResolvedValue({
+      configured: true,
+      lastSyncedAt,
+      campaigns: [
+        {
+          campaignId: "111",
+          campaignName: "BW",
+          spend: 100_000,
+          impressions: 1,
+          clicks: 1,
+          currency: "COP",
+        },
+      ],
+    })
+
+    const report = await getCampaignRoasReport(7, now)
+
+    expect(findCampaignRevenue).toHaveBeenCalledWith(7, now)
+    expect(getAdSpendOverview).toHaveBeenCalledWith(7, now)
+    expect(report).toMatchObject({ configured: true, failed: false, lastSyncedAt })
+    expect(report.rows[0]).toMatchObject({ campaignId: "111", roas: 3 })
+  })
+
+  it("si la base falla, informa el error sin tumbar el panel", async () => {
+    findCampaignRevenue.mockRejectedValue(new Error("relation AdSpendDaily does not exist"))
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const report = await getCampaignRoasReport(7)
+    const panel = await getAnalyticsDashboard(7)
+
+    expect(report).toMatchObject({ failed: true, configured: false, rows: [] })
+    expect(panel.campaignRoas.failed).toBe(true)
+    expect(panel.funnel).toBeDefined()
+    consoleError.mockRestore()
+  })
+
+  it("el panel incluye el ROAS de la misma ventana", async () => {
+    const panel = await getAnalyticsDashboard(30)
+
+    expect(findCampaignRevenue).toHaveBeenCalledWith(30, expect.any(Date))
+    expect(panel.campaignRoas).toMatchObject({ configured: false, failed: false, rows: [] })
   })
 })

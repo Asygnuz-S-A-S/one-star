@@ -1,9 +1,10 @@
 import Link from "next/link"
 import { getErpSyncStatus } from "@/server/services/erp-sync.service"
-import { getStoreSettings } from "@/server/services/store-settings.service"
+import { getMetaAdsSettings, getStoreSettings } from "@/server/services/store-settings.service"
 import { getAdminSession } from "@/server/auth/require-admin"
 import SyncPanel from "@/components/admin/SyncPanel"
 import MetaPixelSettingsForm from "@/components/admin/MetaPixelSettingsForm"
+import MetaAdsCredentialsForm from "@/components/admin/MetaAdsCredentialsForm"
 import CatalogSourceSwitch from "@/components/admin/CatalogSourceSwitch"
 import { erpSyncScheduleSnapshotKey } from "@/lib/erp-sync-schedule"
 
@@ -18,7 +19,11 @@ export default async function IntegrationsPage() {
     return <div className="p-8 text-gray-600">No autorizado.</div>
   }
 
-  const [status, settings] = await Promise.all([getErpSyncStatus(), getStoreSettings()])
+  const [status, settings, metaAds] = await Promise.all([
+    getErpSyncStatus(),
+    getStoreSettings(),
+    getMetaAdsSettings(),
+  ])
   const isSuperAdmin = session.user.adminRole === "SUPER_ADMIN"
 
   return (
@@ -48,6 +53,9 @@ export default async function IntegrationsPage() {
       <div className="mx-auto max-w-5xl px-6 pb-10 sm:px-8">
         <h2 className="mb-4 text-xl font-bold tracking-tight text-[#1C1C1C]">Marketing</h2>
         <MetaPixelSettingsForm settings={settings} />
+        <div className="mt-6">
+          <MetaAdsCredentialsForm settings={metaAds} />
+        </div>
       </div>
     </>
   )

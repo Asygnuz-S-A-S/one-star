@@ -14,6 +14,8 @@ import { checkoutSchema } from "@/server/validators/checkout.validator"
 import { checkoutPreloadSchema } from "@/server/validators/assistant.validator"
 import { resolvePublishedVariantForCheckout, type PreloadCheckoutVariantResult } from "@/server/services/assistant.service"
 import { getPickupStores } from "@/server/services/store.service"
+import { buildPurchaseAttribution } from "@/server/services/attribution.service"
+import { VISITOR_COOKIE } from "@/server/services/web-analytics.service"
 import { consumePublicRateLimit } from "@/server/services/public-rate-limit.service"
 import { signGuestOrderSuccessToken, verifyGuestOrderSuccessToken } from "@/server/services/guest-order.service"
 import type { EpaycoCheckoutData } from "@/components/checkout/EpaycoButton"
@@ -142,9 +144,26 @@ export async function createOrder(data: CheckoutData): Promise<CreateOrderResult
     const marketingConsentAt = input.marketingConsent ? new Date() : null
     const marketingConsentVersion = input.marketingConsent ? (input.marketingConsentVersion ?? "v2.0") : null
 
+    // Atribución: de dónde venía la persona. Se congela en el pedido porque el
+    // webhook de pago corre sin navegador y no puede leer estas cookies, y sin
+    // ellas Meta recibe la compra pero no sabe de qué anuncio salió.
+    const cookieStore = await cookies()
+    const requestHeaders = await headers()
+    const attribution = await buildPurchaseAttribution({
+      visitorAnonId: cookieStore.get(VISITOR_COOKIE)?.value ?? null,
+      fbc: cookieStore.get("_fbc")?.value ?? null,
+      fbp: cookieStore.get("_fbp")?.value ?? null,
+      userAgent: requestHeaders.get("user-agent"),
+    }).catch((error: unknown) => {
+      // Medir nunca puede tumbar una compra.
+      console.error("[checkout] No se pudo armar la atribución del pedido:", error)
+      return null
+    })
+
     // SEGURIDAD: no se envían precios — placeOrder los resuelve desde la BD
     // y calcula subtotal, envío y total en el servidor.
     const order = await placeOrder(userId, {
+      attribution,
       customerEmail: input.email,
       customerName: `${input.name} ${input.lastName}`,
       customerDocumentType: input.documentType,

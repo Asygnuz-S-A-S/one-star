@@ -1,4 +1,5 @@
 import "server-only"
+import type { PurchaseAttribution } from "./attribution.service"
 import {
   createOrderReservingStock,
   StockReservationError,
@@ -261,6 +262,12 @@ export async function placeOrder(
     /** Consentimiento opcional de mercadeo (política §8.2) */
     marketingConsentAt?: Date | null
     marketingConsentVersion?: string | null
+    /**
+     * De dónde venía la persona, congelado en el pedido. Lo arma
+     * `buildPurchaseAttribution` en la acción del checkout. Opcional: un pedido
+     * sin atribución (el bot, un pago manual) se crea igual.
+     */
+    attribution?: PurchaseAttribution | null
   }
 ): Promise<OrderDTO> {
   // 0. SEGURIDAD: recalcula precios desde la BD. El total nunca viene del cliente.
@@ -399,6 +406,7 @@ export async function placeOrder(
     paymentMethod: data.paymentMethod,
     marketingConsentAt: data.marketingConsentAt ?? null,
     marketingConsentVersion: data.marketingConsentVersion ?? null,
+    ...(data.attribution ?? {}),
     items: {
       create: pricedItems.map((i) => ({
         product: { connect: { id: i.productId } },
