@@ -30,6 +30,10 @@ import type {
   MetaPixelInput,
   StoreInfoInput,
 } from "@/server/validators/store-settings.validator"
+import type {
+  MetaMarketingInput,
+  MetaMessagingInput,
+} from "@/server/validators/meta-marketing.validator"
 
 /** Vista segura para el admin: nunca incluye el token, solo una pista. */
 export interface StoreSettingsDTO {
@@ -495,4 +499,120 @@ export async function getMetaConversionsCredentials(): Promise<MetaConversionsCr
     accessToken: settings.metaAccessToken,
     testEventCode: settings.metaTestEventCode,
   }
+}
+
+// ---------------------------------------------------------------------------
+// Pauta en Meta: API de Marketing (inversión) y API de Conversiones de
+// mensajería (Click-to-WhatsApp). Los tokens y los ids de WhatsApp se escriben
+// desde el admin pero nunca vuelven al navegador: solo una versión enmascarada.
+// ---------------------------------------------------------------------------
+
+/** Credenciales de la API de Marketing para bajar la inversión. Solo servidor. */
+export interface MetaMarketingCredentials {
+  /** Solo dígitos, sin el prefijo `act_`. */
+  adAccountId: string
+  accessToken: string
+}
+
+/** Vista segura para el admin de las credenciales de pauta. */
+export interface MetaAdsSettingsDTO {
+  /** El id de la cuenta publicitaria no es secreto: se muestra para poder editarlo. */
+  adAccountId: string | null
+  /** Token enmascarado (`••••1234`) o `null` si no hay ninguno guardado. */
+  marketingTokenMasked: string | null
+  marketingReady: boolean
+  whatsappDatasetIdMasked: string | null
+  whatsappBusinessIdMasked: string | null
+  messagingTokenMasked: string | null
+  messagingReady: boolean
+}
+
+const SECRET_MASK = "••••"
+/** Por debajo de esto, mostrar los últimos 4 caracteres revelaría demasiado. */
+const MIN_LENGTH_FOR_HINT = 8
+
+/** `••••1234`: lo justo para saber cuál está cargado, nunca el valor. */
+export function maskSecret(value: string | null | undefined): string | null {
+  if (!value) return null
+  if (value.length < MIN_LENGTH_FOR_HINT) return SECRET_MASK
+  return `${SECRET_MASK}${value.slice(-TOKEN_HINT_LENGTH)}`
+}
+
+/** Normaliza el id guardado: sin `act_` y solo dígitos; cualquier otra cosa = sin configurar. */
+function normalizeAdAccountId(value: string | null | undefined): string | null {
+  const digits = value?.trim().replace(/^act_/i, "") ?? ""
+  return /^\d+$/.test(digits) ? digits : null
+}
+
+function toMetaAdsDTO(raw: {
+  metaAdAccountId: string | null
+  metaMarketingToken: string | null
+  metaWhatsappDatasetId: string | null
+  metaWhatsappBusinessId: string | null
+  metaMessagingToken: string | null
+}): MetaAdsSettingsDTO {
+  const adAccountId = normalizeAdAccountId(raw.metaAdAccountId)
+  return {
+    adAccountId,
+    marketingTokenMasked: maskSecret(raw.metaMarketingToken),
+    marketingReady: Boolean(adAccountId && raw.metaMarketingToken),
+    whatsappDatasetIdMasked: maskSecret(raw.metaWhatsappDatasetId),
+    whatsappBusinessIdMasked: maskSecret(raw.metaWhatsappBusinessId),
+    messagingTokenMasked: maskSecret(raw.metaMessagingToken),
+    messagingReady: Boolean(
+      raw.metaWhatsappDatasetId && raw.metaWhatsappBusinessId && raw.metaMessagingToken,
+    ),
+  }
+}
+
+export async function getMetaAdsSettings(): Promise<MetaAdsSettingsDTO> {
+  return toMetaAdsDTO(await findStoreSettings())
+}
+
+/**
+ * Guarda la cuenta publicitaria y el token de la API de Marketing. El id se
+ * reemplaza tal cual llega (vacío = quitarlo); el token solo cambia si llega
+ * uno nuevo o si se pide borrarlo: un campo vacío conserva el actual.
+ */
+export async function updateMetaMarketingSettings(
+  input: MetaMarketingInput,
+): Promise<MetaAdsSettingsDTO> {
+  const tokenPatch = input.clearAccessToken
+    ? { metaMarketingToken: null }
+    : input.accessToken !== null
+      ? { metaMarketingToken: input.accessToken }
+      : {}
+
+  return toMetaAdsDTO(
+    await updateStoreSettingsRecord({ metaAdAccountId: input.adAccountId, ...tokenPatch }),
+  )
+}
+
+/**
+ * Guarda las credenciales de la API de Conversiones de mensajería. Los tres
+ * valores son de solo escritura: vacío conserva lo guardado, y `clear` borra
+ * los tres a la vez (sin uno de ellos el canal no funciona).
+ */
+export async function updateMetaMessagingSettings(
+  input: MetaMessagingInput,
+): Promise<MetaAdsSettingsDTO> {
+  const patch = input.clear
+    ? { metaWhatsappDatasetId: null, metaWhatsappBusinessId: null, metaMessagingToken: null }
+    : {
+        ...(input.datasetId !== null ? { metaWhatsappDatasetId: input.datasetId } : {}),
+        ...(input.whatsappBusinessId !== null
+          ? { metaWhatsappBusinessId: input.whatsappBusinessId }
+          : {}),
+        ...(input.accessToken !== null ? { metaMessagingToken: input.accessToken } : {}),
+      }
+
+  return toMetaAdsDTO(await updateStoreSettingsRecord(patch))
+}
+
+/** Credenciales para bajar la inversión. `null` si falta el id de cuenta o el token. */
+export async function getMetaMarketingCredentials(): Promise<MetaMarketingCredentials | null> {
+  const settings = await findStoreSettings()
+  const adAccountId = normalizeAdAccountId(settings.metaAdAccountId)
+  if (!adAccountId || !settings.metaMarketingToken) return null
+  return { adAccountId, accessToken: settings.metaMarketingToken }
 }

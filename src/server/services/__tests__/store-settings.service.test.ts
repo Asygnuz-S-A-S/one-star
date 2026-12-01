@@ -14,8 +14,13 @@ vi.mock("@/server/repositories/site-content.repository", () => ({
 }))
 
 import {
+  getMetaAdsSettings,
   getMetaConversionsCredentials,
+  getMetaMarketingCredentials,
   getMetaPixelPublicConfig,
+  maskSecret,
+  updateMetaMarketingSettings,
+  updateMetaMessagingSettings,
   getPublicStoreInfo,
   getStoreSettings,
   updateMetaPixelSettings,
@@ -193,5 +198,163 @@ describe("getPublicStoreInfo", () => {
     vi.mocked(findStoreSettingsReadOnly).mockResolvedValue(null)
 
     expect(await getPublicStoreInfo()).toEqual({ storeName: "One Star", whatsapp: null })
+  })
+})
+
+describe("credenciales de pauta en Meta", () => {
+  const MARKETING_TOKEN = "EAAG-marketing-token-ads-read-4321"
+  const MESSAGING_TOKEN = "EAAG-messaging-token-wa-events-8765"
+  const configured = {
+    ...rawSettings,
+    metaAdAccountId: "987654321",
+    metaMarketingToken: MARKETING_TOKEN,
+    metaWhatsappDatasetId: "555000111222",
+    metaWhatsappBusinessId: "444000999888",
+    metaMessagingToken: MESSAGING_TOKEN,
+  }
+
+  describe("maskSecret", () => {
+    it("muestra solo los últimos 4 caracteres", () => {
+      expect(maskSecret(MARKETING_TOKEN)).toBe("••••4321")
+    })
+
+    it("no revela parte de un valor corto y devuelve null si no hay valor", () => {
+      expect(maskSecret("abc12")).toBe("••••")
+      expect(maskSecret(null)).toBeNull()
+      expect(maskSecret("")).toBeNull()
+    })
+  })
+
+  describe("getMetaAdsSettings", () => {
+    it("nunca devuelve los tokens ni los ids de WhatsApp completos", async () => {
+      mockFind.mockResolvedValue(configured)
+
+      const dto = await getMetaAdsSettings()
+
+      expect(dto).toEqual({
+        adAccountId: "987654321",
+        marketingTokenMasked: "••••4321",
+        marketingReady: true,
+        whatsappDatasetIdMasked: "••••1222",
+        whatsappBusinessIdMasked: "••••9888",
+        messagingTokenMasked: "••••8765",
+        messagingReady: true,
+      })
+      const serialized = JSON.stringify(dto)
+      expect(serialized).not.toContain(MARKETING_TOKEN)
+      expect(serialized).not.toContain(MESSAGING_TOKEN)
+      expect(serialized).not.toContain("555000111222")
+    })
+
+    it("sin credenciales todo queda en null y sin listo", async () => {
+      const dto = await getMetaAdsSettings()
+
+      expect(dto).toMatchObject({
+        adAccountId: null,
+        marketingTokenMasked: null,
+        marketingReady: false,
+        messagingReady: false,
+      })
+    })
+  })
+
+  describe("getMetaMarketingCredentials", () => {
+    it("entrega id sin act_ y token cuando están los dos", async () => {
+      mockFind.mockResolvedValue({ ...configured, metaAdAccountId: "act_987654321" })
+
+      await expect(getMetaMarketingCredentials()).resolves.toEqual({
+        adAccountId: "987654321",
+        accessToken: MARKETING_TOKEN,
+      })
+    })
+
+    it("devuelve null si falta el id, el token o el id no es numérico", async () => {
+      mockFind.mockResolvedValueOnce({ ...configured, metaAdAccountId: null })
+      await expect(getMetaMarketingCredentials()).resolves.toBeNull()
+
+      mockFind.mockResolvedValueOnce({ ...configured, metaMarketingToken: null })
+      await expect(getMetaMarketingCredentials()).resolves.toBeNull()
+
+      mockFind.mockResolvedValueOnce({ ...configured, metaAdAccountId: "act_98/../me" })
+      await expect(getMetaMarketingCredentials()).resolves.toBeNull()
+    })
+  })
+
+  describe("updateMetaMarketingSettings", () => {
+    it("guarda id y token nuevos", async () => {
+      await updateMetaMarketingSettings({
+        adAccountId: "987654321",
+        accessToken: MARKETING_TOKEN,
+        clearAccessToken: false,
+      })
+
+      expect(mockUpdate).toHaveBeenCalledWith({
+        metaAdAccountId: "987654321",
+        metaMarketingToken: MARKETING_TOKEN,
+      })
+    })
+
+    it("un token vacío conserva el guardado", async () => {
+      await updateMetaMarketingSettings({
+        adAccountId: "987654321",
+        accessToken: null,
+        clearAccessToken: false,
+      })
+
+      expect(mockUpdate).toHaveBeenCalledWith({ metaAdAccountId: "987654321" })
+    })
+
+    it("borrar el token gana sobre uno nuevo", async () => {
+      await updateMetaMarketingSettings({
+        adAccountId: null,
+        accessToken: MARKETING_TOKEN,
+        clearAccessToken: true,
+      })
+
+      expect(mockUpdate).toHaveBeenCalledWith({ metaAdAccountId: null, metaMarketingToken: null })
+    })
+  })
+
+  describe("updateMetaMessagingSettings", () => {
+    it("solo cambia los campos que llegan con valor", async () => {
+      await updateMetaMessagingSettings({
+        datasetId: "555000111222",
+        whatsappBusinessId: null,
+        accessToken: null,
+        clear: false,
+      })
+
+      expect(mockUpdate).toHaveBeenCalledWith({ metaWhatsappDatasetId: "555000111222" })
+    })
+
+    it("guarda los tres a la vez", async () => {
+      await updateMetaMessagingSettings({
+        datasetId: "555000111222",
+        whatsappBusinessId: "444000999888",
+        accessToken: MESSAGING_TOKEN,
+        clear: false,
+      })
+
+      expect(mockUpdate).toHaveBeenCalledWith({
+        metaWhatsappDatasetId: "555000111222",
+        metaWhatsappBusinessId: "444000999888",
+        metaMessagingToken: MESSAGING_TOKEN,
+      })
+    })
+
+    it("borrar quita las tres credenciales", async () => {
+      await updateMetaMessagingSettings({
+        datasetId: "555000111222",
+        whatsappBusinessId: null,
+        accessToken: null,
+        clear: true,
+      })
+
+      expect(mockUpdate).toHaveBeenCalledWith({
+        metaWhatsappDatasetId: null,
+        metaWhatsappBusinessId: null,
+        metaMessagingToken: null,
+      })
+    })
   })
 })
