@@ -880,7 +880,18 @@ export default function ProductForm({
                       </div>
                     </td>
                     <td className="py-1 pr-2">
-                      <input type="text" value={v.size} disabled className={`${inputClass} text-xs bg-gray-50 text-gray-500 cursor-not-allowed`} />
+                      {isErpCatalogOwner ? (
+                        <input type="text" value={v.size} disabled className={`${inputClass} text-xs bg-gray-50 text-gray-500 cursor-not-allowed`} />
+                      ) : (
+                        <input
+                          type="text"
+                          value={v.size}
+                          onChange={(e) => updateVariant(idx, "size", e.target.value)}
+                          className={`${inputClass} text-xs`}
+                          aria-label={`Talla de la variante ${v.sku || idx + 1}`}
+                          required
+                        />
+                      )}
                     </td>
                     <td className="py-1 pr-2">
                       <input 

@@ -36,6 +36,11 @@ import { getCategories } from "@/server/services/category.service"
 import { getAllBrands, getBrandDetailById, type BrandDetailDTO } from "@/server/services/brand.service"
 import { getProductColorsForAdmin } from "@/server/services/product-color.service"
 import { getStoreLocations } from "@/server/services/store.service"
+import { setPhysicalStoreStock } from "@/server/services/store-inventory.service"
+import { SetStoreStockInputSchema } from "@/server/validators/store-inventory.validator"
+import { setBrandDiscount } from "@/server/services/brand-discount.service"
+import { SetBrandDiscountInputSchema } from "@/server/validators/brand-discount.validator"
+import { revalidatePath } from "next/cache"
 import { getStoreSettings, type StoreSettingsDTO } from "@/server/services/store-settings.service"
 import { getSiteContentForAdmin, getStorefrontSettings } from "@/server/services/site-content.service"
 import { getAllNavigationItems } from "@/server/services/navigation.service"
@@ -815,6 +820,36 @@ export const MCP_TOOLS: McpTool[] = [
           erpId: current.erpId ?? null,
         })
       )
+    },
+  }),
+  tool({
+    name: "fijar_stock_tiendas",
+    description:
+      "Fija el stock de las TIENDAS FÍSICAS (para recoger en tienda). Dos modos (uno a la vez): copiarStockWeb: true = cada talla queda en cada tienda con su propio stock web (lo normal: refleja el inventario real); cantidad = el mismo número en todas las tallas. Solo toca el inventario de cada tienda: NUNCA el stock web ni el general. Sin tiendaIds = todas las tiendas físicas activas; sin productoIds = todos los productos (con cantidad, solo los publicados), excepto tarjetas de regalo. Sale en vivo al instante: confirma con el usuario antes.",
+    area: "superadmin",
+    readOnly: false,
+    live: true,
+    input: SetStoreStockInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      const result = await setPhysicalStoreStock(args)
+      revalidatePath("/", "layout")
+      return { success: true, ...result }
+    },
+  }),
+  tool({
+    name: "fijar_descuento_marca",
+    description:
+      "Deja todos los productos publicados de unas marcas con el mismo descuento. El porcentaje se calcula SIEMPRE sobre el precio normal, así que repetirlo no encadena descuentos, y el precio de oferta se redondea a la centena. porcentaje 0 quita la oferta y vuelve al precio lleno. Por defecto NO toca los productos que ya tienen un descuento mayor (respetarMayorDescuento: true); con false los pisa todos. Los ids de marca salen de listar_catalogo. Cambia los precios que ve el cliente al instante: confirma con el usuario antes.",
+    area: "superadmin",
+    readOnly: false,
+    live: true,
+    input: SetBrandDiscountInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      const result = await setBrandDiscount(args)
+      revalidatePath("/", "layout")
+      return { success: true, ...result }
     },
   }),
 ]

@@ -11,6 +11,13 @@ export const assistantProductsQuerySchema = z.object({
     .optional(),
   size: z.string().trim().optional(),
   maxPrice: z.coerce.number().positive().optional(),
+  // "true"/"1"/"si" = solo productos en oferta (Black Week, descuentos por marca…)
+  onSale: z
+    .preprocess((v) => {
+      if (v === undefined || v === null || v === "") return undefined
+      const s = String(v).trim().toLowerCase()
+      return s === "true" || s === "1" || s === "si" || s === "sí"
+    }, z.boolean().optional()),
   limit: z.coerce.number().int().min(1).max(5).default(5),
 })
 

@@ -316,18 +316,19 @@ export async function placeOrder(
     }
   }
 
-  // 0.2 Recoger en tienda: la talla debe estar en esa tienda, si la tienda lleva inventario.
+  // 0.2 Recoger en tienda: si esa tienda lleva el inventario de la talla, debe
+  //     alcanzar. Una talla sin fila en la tienda no bloquea: se valida contra el
+  //     stock general (0.1), como cualquier tienda sin inventario cargado.
   const pickupStoreId =
     data.shippingMethod === "pickup" && typeof data.shippingAddress === "object" && data.shippingAddress !== null
       ? (data.shippingAddress as Record<string, unknown>).pickupStoreId
       : undefined
   if (typeof pickupStoreId === "string" && variantIds.length > 0) {
-    const { tracked, stockByVariant } = await getStoreVariantsStock(pickupStoreId, variantIds)
-    if (tracked) {
-      for (const item of pricedItems) {
-        if ((stockByVariant.get(item.variantId) ?? 0) < item.quantity) {
-          throw new Error(`Stock insuficiente en la tienda elegida para "${item.productName}". Elige otra tienda o envío a domicilio.`)
-        }
+    const { stockByVariant } = await getStoreVariantsStock(pickupStoreId, variantIds)
+    for (const item of pricedItems) {
+      const storeStock = stockByVariant.get(item.variantId)
+      if (storeStock !== undefined && storeStock < item.quantity) {
+        throw new Error(`Stock insuficiente en la tienda elegida para "${item.productName}". Elige otra tienda o envío a domicilio.`)
       }
     }
   }

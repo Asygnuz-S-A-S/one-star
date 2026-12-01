@@ -375,8 +375,8 @@ describe("placeOrder — cupones", () => {
     )
   })
 
-  it("recoger en tienda: rechaza si la tienda lleva inventario y no tiene la talla", async () => {
-    mockGetStoreStock.mockResolvedValue({ tracked: true, stockByVariant: new Map([["var-1", 1]]) })
+  it("recoger en tienda: rechaza si la tienda lleva esa talla y no alcanza", async () => {
+    mockGetStoreStock.mockResolvedValue({ stockByVariant: new Map([["var-1", 1]]) })
     await expect(
       placeOrder("user-1", { ...orderInput, shippingMethod: "pickup", shippingAddress: { pickupStoreId: "store-1" } })
     ).rejects.toThrow(/^Stock insuficiente en la tienda elegida/)
@@ -385,10 +385,34 @@ describe("placeOrder — cupones", () => {
   })
 
   it("recoger en tienda: sin inventario cargado en la tienda usa el stock general", async () => {
-    mockGetStoreStock.mockResolvedValue({ tracked: false, stockByVariant: new Map() })
+    mockGetStoreStock.mockResolvedValue({ stockByVariant: new Map() })
     mockCreate.mockResolvedValue(rawOrder as never)
     await placeOrder("user-1", { ...orderInput, shippingMethod: "pickup", shippingAddress: { pickupStoreId: "store-1" } })
     expect(mockCreate).toHaveBeenCalled()
+  })
+
+  it("recoger en tienda: una talla sin fila en la tienda no bloquea aunque otras tallas sí estén cargadas", async () => {
+    // El caso que rompía la recogida: la tienda tenía inventario de OTRAS tallas,
+    // así que la talla sin cargar contaba como 0 y rechazaba el pedido.
+    mockGetStoreStock.mockResolvedValue({ stockByVariant: new Map([["var-9", 7]]) })
+    mockCreate.mockResolvedValue(rawOrder as never)
+    await placeOrder("user-1", { ...orderInput, shippingMethod: "pickup", shippingAddress: { pickupStoreId: "store-1" } })
+    expect(mockCreate).toHaveBeenCalled()
+  })
+
+  it("recoger en tienda: una talla con stock de sobra en la tienda deja pasar el pedido", async () => {
+    mockGetStoreStock.mockResolvedValue({ stockByVariant: new Map([["var-1", 5]]) })
+    mockCreate.mockResolvedValue(rawOrder as never)
+    await placeOrder("user-1", { ...orderInput, shippingMethod: "pickup", shippingAddress: { pickupStoreId: "store-1" } })
+    expect(mockCreate).toHaveBeenCalled()
+  })
+
+  it("recoger en tienda: una talla cargada en 0 en la tienda sigue bloqueando", async () => {
+    mockGetStoreStock.mockResolvedValue({ stockByVariant: new Map([["var-1", 0]]) })
+    await expect(
+      placeOrder("user-1", { ...orderInput, shippingMethod: "pickup", shippingAddress: { pickupStoreId: "store-1" } })
+    ).rejects.toThrow(/^Stock insuficiente en la tienda elegida/)
+    expect(mockCreate).not.toHaveBeenCalled()
   })
 
   it("envío a domicilio no consulta el inventario por tienda", async () => {

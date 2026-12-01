@@ -69,7 +69,7 @@ export function parseAdminProductFilters(
 
 const variantSchema = z.object({
   sku: z.string().min(1, "El SKU es requerido."),
-  size: z.string().min(1, "La talla es requerida."),
+  size: z.string().trim().min(1, "La talla es requerida."),
   // El color es opcional: las variantes que llegan del ERP entran sin color y
   // el admin lo asigna después desde el formulario ("Sin asignar" = "").
   color: z.string().default(""),

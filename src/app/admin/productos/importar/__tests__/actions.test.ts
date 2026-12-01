@@ -29,7 +29,15 @@ vi.mock("@/server/services/product-import.service", async (importOriginal) => {
   }
 })
 
-import { previewProductImportAction, applyProductImportAction } from "../actions"
+vi.mock("@/server/services/store-inventory.service", () => ({
+  setPhysicalStoreStock: vi.fn(async () => ({
+    cantidad: "stock web", tiendas: 3, variantes: 120, actualizadas: 0, creadas: 360,
+  })),
+}))
+
+import { previewProductImportAction, applyProductImportAction, copyWebStockToStoresAction } from "../actions"
+import { setPhysicalStoreStock } from "@/server/services/store-inventory.service"
+import { requireAdmin } from "@/server/auth/require-admin"
 import { previewProductImport, applyProductImport } from "@/server/services/product-import.service"
 
 describe("previewProductImportAction", () => {
@@ -147,5 +155,24 @@ describe("applyProductImportAction", () => {
     expect(result.success).toBe(true)
     expect(result.data).toEqual({ newProducts: 1, newVariants: 1, updatedVariants: 0 })
     expect(applyProductImport).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("copyWebStockToStoresAction", () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it("exige permiso de inventario y copia el stock web a todas las tiendas", async () => {
+    await expect(copyWebStockToStoresAction()).resolves.toEqual({
+      success: true,
+      data: { tiendas: 3, variantes: 120 },
+    })
+    expect(requireAdmin).toHaveBeenCalledWith("inventory")
+    expect(setPhysicalStoreStock).toHaveBeenCalledWith({ copiarStockWeb: true })
+  })
+
+  it("no copia nada si el usuario no tiene permiso (p. ej. Operador de Ventas)", async () => {
+    vi.mocked(requireAdmin).mockRejectedValueOnce(new Error("No autorizado."))
+    await expect(copyWebStockToStoresAction()).resolves.toEqual({ success: false, error: "No autorizado." })
+    expect(setPhysicalStoreStock).not.toHaveBeenCalled()
   })
 })

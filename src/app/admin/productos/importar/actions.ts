@@ -10,6 +10,7 @@ import {
   type ProductImportApplyResult,
   type TextUpdateMode,
 } from "@/server/services/product-import.service"
+import { setPhysicalStoreStock } from "@/server/services/store-inventory.service"
 
 export interface ImportActionResult<T> {
   success: boolean
@@ -70,6 +71,23 @@ export async function applyProductImportAction(
     revalidatePath("/productos")
 
     return { success: true, data: result }
+  } catch (error: unknown) {
+    return { success: false, error: getErrorMessage(error) }
+  }
+}
+
+/**
+ * Copia a cada tienda física el stock web de cada talla (para "recoger en tienda").
+ * No toca el stock web ni el general.
+ */
+export async function copyWebStockToStoresAction(): Promise<
+  ImportActionResult<{ tiendas: number; variantes: number }>
+> {
+  try {
+    await requireAdmin("inventory")
+    const result = await setPhysicalStoreStock({ copiarStockWeb: true })
+    revalidatePath("/", "layout")
+    return { success: true, data: { tiendas: result.tiendas, variantes: result.variantes } }
   } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) }
   }
