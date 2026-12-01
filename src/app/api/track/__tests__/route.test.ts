@@ -131,6 +131,57 @@ describe("POST /api/track", () => {
     )
   })
 
+  it("pasa el consentimiento de cookies y el reenvío al servicio", async () => {
+    mocks.cookieStore.get.mockImplementation((name: string) =>
+      name === "onestar_cookie_consent" ? { value: "accepted" } : undefined,
+    )
+
+    const req = new Request("http://localhost/api/track", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: "/hombre",
+        query: "fbclid=IwAR2xYz_abc-123",
+        replay: "consent",
+        clickedAt: 1_800_000_000_000,
+      }),
+    })
+
+    const res = await POST(req)
+    expect(res.status).toBe(204)
+    expect(mocks.trackWebHit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cookieConsent: "accepted",
+        consentReplay: true,
+        clickedAt: 1_800_000_000_000,
+      }),
+    )
+  })
+
+  it("una vista normal no es reenvío y sin cookie de consentimiento pasa null", async () => {
+    const req = new Request("http://localhost/api/track", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "/hombre" }),
+    })
+
+    await POST(req)
+    expect(mocks.trackWebHit).toHaveBeenCalledWith(
+      expect.objectContaining({ cookieConsent: null, consentReplay: false, clickedAt: null }),
+    )
+  })
+
+  it("rechaza un reenvío con un tipo desconocido", async () => {
+    const req = new Request("http://localhost/api/track", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "/hombre", replay: "otro" }),
+    })
+
+    const res = await POST(req)
+    expect(res.status).toBe(400)
+  })
+
   it("responde 204 incluso si trackWebHit falla, para no romper la navegación", async () => {
     mocks.trackWebHit.mockRejectedValue(new Error("Database connection dropped"))
 

@@ -477,3 +477,39 @@ export type OrderTimelineField = "shippedAt" | "readyForPickupAt" | "deliveredAt
 export async function stampOrderTimeline(id: string, field: OrderTimelineField) {
   return prisma.order.updateMany({ where: { id, [field]: null }, data: { [field]: new Date() } })
 }
+
+/**
+ * Datos de atribución del pedido para la API de Conversiones. Van aparte del
+ * `OrderDTO` a propósito: `fbc`, `fbp` y el user-agent son identificadores de
+ * rastreo y el DTO viaja a la interfaz.
+ */
+export async function findOrderAttribution(id: string) {
+  return prisma.order.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      metaFbc: true,
+      metaFbp: true,
+      metaUserAgent: true,
+      metaMessagingEventAt: true,
+      attributionUtmId: true,
+      attributionUtmCampaign: true,
+      lead: { select: { ctwaClid: true } },
+    },
+  })
+}
+
+/**
+ * Marca que ya se le avisó a Meta de esta venta por el canal de mensajería y
+ * dice si esta llamada fue la que lo logró. El UPDATE es condicional sobre
+ * `metaMessagingEventAt: null`, así que entre dos notificaciones simultáneas de
+ * la pasarela solo una gana y el evento sale una sola vez. Hace falta porque
+ * Meta no deduplica los eventos de mensajería.
+ */
+export async function claimMetaMessagingEvent(id: string): Promise<boolean> {
+  const claimed = await prisma.order.updateMany({
+    where: { id, metaMessagingEventAt: null },
+    data: { metaMessagingEventAt: new Date() },
+  })
+  return claimed.count === 1
+}

@@ -12,6 +12,11 @@ export interface StoreSettingsPatch {
   metaAccessToken?: string | null
   metaTestEventCode?: string | null
   metaPixelEnabled?: boolean
+  metaAdAccountId?: string | null
+  metaMarketingToken?: string | null
+  metaWhatsappDatasetId?: string | null
+  metaWhatsappBusinessId?: string | null
+  metaMessagingToken?: string | null
   catalogSource?: string
   freeShippingThreshold?: number
   standardShippingCost?: number

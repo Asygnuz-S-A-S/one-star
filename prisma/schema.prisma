@@ -375,6 +375,33 @@ model Order {
   user                    User?            @relation(fields: [userId], references: [id])
   leadId                  String?
   lead                    Lead?            @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  /// ── Atribución congelada ──────────────────────────────────────────────
+  /// De dónde venía la persona cuando compró. Se copia al crear el pedido y
+  /// NO se vuelve a tocar: el primer toque del visitante se puede sobrescribir
+  /// o perder (cookie borrada, otro dispositivo), pero el pedido conserva lo
+  /// que había en ese momento. Es lo que permite sumar plata por campaña.
+  /// `attributionUtmId` es el id de campaña de Meta (`utm_id={{campaign.id}}`):
+  /// se cruza con la inversión por id, nunca por nombre.
+  attributionUtmId        String?
+  attributionUtmSource    String?
+  attributionUtmMedium    String?
+  attributionUtmCampaign  String?
+  attributionUtmContent   String?
+  attributionUtmTerm      String?
+  /// `anonId` del visitante que compró; une el pedido con su recorrido en WebEvent.
+  webVisitorId            String?
+  /// Identificadores del clic de Meta para la API de Conversiones. El webhook de
+  /// pago corre sin navegador, así que no puede leer estas cookies: se guardan en
+  /// el checkout para poder atribuir la venta al anuncio. No se guarda la IP.
+  metaFbc                 String?
+  metaFbp                 String?
+  metaUserAgent           String?
+  /// Cuándo se le avisó a Meta de esta venta por el canal de mensajería.
+  /// Meta NO deduplica los eventos de mensajería (lo dice su documentación), así
+  /// que la guarda es nuestra: se escribe con un UPDATE condicional y solo se
+  /// envía el evento si esa escritura gana. Sin esto, un reintento de la pasarela
+  /// o un «marcar como pagado» a mano inflarían los ingresos de la campaña.
+  metaMessagingEventAt    DateTime?
   items                   OrderItem[]
   createdAt               DateTime         @default(now())
   updatedAt               DateTime         @updatedAt
@@ -383,6 +410,8 @@ model Order {
   @@index([customerPhone])
   @@index([leadId])
   @@index([stockReserved, stockReservedUntil])
+  @@index([attributionUtmId])
+  @@index([webVisitorId])
 }
 
 // unitPrice se congela al momento de la compra (no varía si el producto cambia de precio)
@@ -690,17 +719,17 @@ model StoreLocation {
 // ─────────────────────────────────────────────
 
 model TopBanner {
-  id        String   @id @default(cuid())
-  text      String
-  btnText   String?
-  btnUrl    String?
-  messages  Json?
-  bgColor   String   @default("#1C1C1C")
-  textColor String   @default("#FFFFFF")
+  id            String   @id @default(cuid())
+  text          String
+  btnText       String?
+  btnUrl        String?
+  messages      Json?
+  bgColor       String   @default("#1C1C1C")
+  textColor     String   @default("#FFFFFF")
   /// Segundos que tarda cada mensaje en cruzar la barra (más alto = más lento).
-  tickerSeconds Int  @default(6)
-  isActive  Boolean  @default(true)
-  updatedAt DateTime @updatedAt
+  tickerSeconds Int      @default(6)
+  isActive      Boolean  @default(true)
+  updatedAt     DateTime @updatedAt
 }
 
 model StoreLogo {
@@ -745,6 +774,16 @@ model StoreSettings {
   metaAccessToken        String?
   metaTestEventCode      String?
   metaPixelEnabled       Boolean  @default(false)
+  /// Cuenta publicitaria (solo los dígitos, sin el prefijo `act_`) y token con
+  /// permiso `ads_read` para bajar la inversión. Secretos: nunca salen al cliente.
+  metaAdAccountId        String?
+  metaMarketingToken     String?
+  /// API de Conversiones para mensajería (ventas que nacen en Click-to-WhatsApp).
+  /// Es otro endpoint y otros permisos que el píxel: va al dataset de la cuenta de
+  /// WhatsApp Business, con un token que tenga `whatsapp_business_manage_events`.
+  metaWhatsappDatasetId  String?
+  metaWhatsappBusinessId String?
+  metaMessagingToken     String?
   catalogSource          String   @default("ARCHIVO")
   /// Umbral de envío estándar gratis, en pesos.
   freeShippingThreshold  Int      @default(299900)
@@ -957,6 +996,16 @@ model WebVisitor {
   utmCampaign String?
   utmContent  String?
   utmTerm     String?
+  /// Id de campaña del anuncio (`utm_id`). Meta lo rellena con {{campaign.id}} y
+  /// es la llave estable para cruzar con la inversión: los nombres se reescriben.
+  utmId       String?
+  /// `fbc` armado en el servidor desde el `fbclid` del anuncio, como respaldo de
+  /// la cookie `_fbc` cuando un bloqueador tumba el píxel. A diferencia de los
+  /// UTM, este NO es de primer toque: Meta solo empareja dentro de los 7 días
+  /// siguientes al clic, así que guardar el primero para siempre lo deja vencido
+  /// justo cuando la persona vuelve por otro anuncio y compra. Se reemplaza
+  /// cuando llega un `fbclid` distinto.
+  metaFbc     String?
   device      String?
   /// Se llenan cuando el visitante se identifica (sesión, lead de WhatsApp).
   userId      String?
@@ -966,6 +1015,7 @@ model WebVisitor {
   @@index([lastSeenAt])
   @@index([userId])
   @@index([leadId])
+  @@index([utmId])
 }
 
 model WebEvent {
@@ -990,4 +1040,33 @@ model WebEvent {
   @@index([productSlug, occurredAt])
   @@index([sessionId])
   @@index([occurredAt])
+}
+
+// ─────────────────────────────────────────────
+// INVERSIÓN PUBLICITARIA
+// Un renglón por campaña y por día, tal como lo reporta la API de Marketing de
+// Meta. Se vuelve a bajar varios días hacia atrás porque Meta reajusta las
+// cifras hasta ~72 h: el upsert por [adAccountId, campaignId, date] sobrescribe
+// en vez de sumar, así que re-sincronizar nunca duplica el gasto.
+// ─────────────────────────────────────────────
+model AdSpendDaily {
+  id           String   @id @default(cuid())
+  /// Cuenta publicitaria, sin el prefijo `act_`.
+  adAccountId  String
+  /// Id de campaña de Meta. Es la misma llave que viaja en `utm_id`.
+  campaignId   String
+  /// Nombre al momento de sincronizar; cambia con el tiempo, no sirve de llave.
+  campaignName String?
+  /// Día del gasto (a medianoche UTC).
+  date         DateTime @db.Date
+  spend        Decimal  @db.Decimal(12, 2)
+  impressions  Int      @default(0)
+  clicks       Int      @default(0)
+  /// Moneda de la cuenta publicitaria; puede no ser COP.
+  currency     String
+  syncedAt     DateTime @default(now())
+
+  @@unique([adAccountId, campaignId, date])
+  @@index([date])
+  @@index([campaignId])
 }

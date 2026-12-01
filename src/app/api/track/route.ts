@@ -6,6 +6,7 @@ import {
   trackWebHit,
 } from "@/server/services/web-analytics.service"
 import { trackHitSchema } from "@/server/validators/web-analytics.validator"
+import { COOKIE_CONSENT_KEY } from "@/lib/cookies/consent"
 
 /**
  * Analítica propia (first-party). El navegador manda aquí cada vista con
@@ -59,6 +60,10 @@ export async function POST(request: Request) {
       userAgent: request.headers.get("user-agent"),
       visitorCookie,
       sessionCookie,
+      // El clic del anuncio solo se guarda con consentimiento (lo decide el servicio).
+      cookieConsent: cookieStore.get(COOKIE_CONSENT_KEY)?.value ?? null,
+      consentReplay: parsed.data.replay === "consent",
+      clickedAt: parsed.data.clickedAt ?? null,
     })
 
     const secure = process.env.NODE_ENV === "production"

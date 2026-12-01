@@ -5,20 +5,38 @@ vi.mock("server-only", () => ({}))
 
 vi.mock("@/server/services/store-settings.service", () => ({
   getMetaConversionsCredentials: vi.fn(),
+  getMetaMessagingCredentials: vi.fn(),
+}))
+
+vi.mock("@/server/repositories/order.repository", () => ({
+  findOrderAttribution: vi.fn(),
+  claimMetaMessagingEvent: vi.fn(),
 }))
 
 import {
+  buildMessagingPurchasePayload,
   buildPurchasePayload,
   hashForMeta,
   normalizePhoneForMeta,
   purchaseInputFromOrder,
   sendMetaPurchaseEvent,
+  sendMetaPurchaseForOrder,
   type MetaPurchaseInput,
 } from "../meta-conversions.service"
-import { getMetaConversionsCredentials } from "@/server/services/store-settings.service"
+import {
+  getMetaConversionsCredentials,
+  getMetaMessagingCredentials,
+} from "@/server/services/store-settings.service"
+import {
+  claimMetaMessagingEvent,
+  findOrderAttribution,
+} from "@/server/repositories/order.repository"
 import type { OrderDTO } from "@/server/services/order.service"
 
 const mockCredentials = vi.mocked(getMetaConversionsCredentials)
+const mockMessagingCredentials = vi.mocked(getMetaMessagingCredentials)
+const mockAttribution = vi.mocked(findOrderAttribution)
+const mockClaim = vi.mocked(claimMetaMessagingEvent)
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex")
 
@@ -240,5 +258,159 @@ describe("sendMetaPurchaseEvent", () => {
       detail: "timeout",
     })
     consoleError.mockRestore()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Atribución: de qué sirve el evento si Meta no sabe de qué anuncio salió
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("buildPurchasePayload con identificadores del clic", () => {
+  it("manda fbc, fbp y user-agent sin hashear", () => {
+    const payload = buildPurchasePayload({
+      ...purchaseInput,
+      fbc: "fb.1.1700000000000.ABC",
+      fbp: "fb.1.1700000000000.999",
+      userAgent: "Mozilla/5.0",
+    })
+
+    const userData = payload.data[0].user_data
+    // Son identificadores técnicos del clic: hashearlos los vuelve inservibles.
+    expect(userData.fbc).toBe("fb.1.1700000000000.ABC")
+    expect(userData.fbp).toBe("fb.1.1700000000000.999")
+    expect(userData.client_user_agent).toBe("Mozilla/5.0")
+  })
+
+  it("omite los tres cuando el pedido no los trae", () => {
+    const payload = buildPurchasePayload(purchaseInput)
+    const userData = payload.data[0].user_data
+
+    expect(userData.fbc).toBeUndefined()
+    expect(userData.fbp).toBeUndefined()
+    expect(userData.client_user_agent).toBeUndefined()
+  })
+})
+
+describe("buildMessagingPurchasePayload", () => {
+  it("arma el evento del canal de mensajería con el click-id en texto plano", () => {
+    const payload = buildMessagingPurchasePayload(purchaseInput, {
+      whatsappBusinessId: "waba-1",
+      ctwaClid: "ARAk123",
+    })
+    const event = payload.data[0]
+
+    expect(event.action_source).toBe("business_messaging")
+    expect(event.messaging_channel).toBe("whatsapp")
+    expect(event.user_data.ctwa_clid).toBe("ARAk123")
+    expect(event.user_data.whatsapp_business_account_id).toBe("waba-1")
+    expect(event.custom_data).toEqual({
+      currency: "COP",
+      value: 250000,
+      order_id: "order-123",
+    })
+  })
+})
+
+describe("sendMetaPurchaseForOrder: elige un solo canal", () => {
+  const order = {
+    id: "order-123",
+    total: 250000,
+    customerEmail: "cliente@example.com",
+    customerName: "Ana Pérez",
+    userId: null,
+    userEmail: null,
+    shippingAddress: null,
+    items: [{ productId: "prod-a", quantity: 1, unitPrice: 250000 }],
+  } as unknown as OrderDTO
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => "" }))
+    mockCredentials.mockResolvedValue({ pixelId: "PIXEL", accessToken: "TOKEN", testEventCode: null })
+    mockMessagingCredentials.mockResolvedValue({
+      datasetId: "DATASET",
+      whatsappBusinessId: "waba-1",
+      accessToken: "WA_TOKEN",
+    })
+    mockClaim.mockResolvedValue(true)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("con click-id de WhatsApp va al dataset, no al píxel", async () => {
+    mockAttribution.mockResolvedValue({
+      id: "order-123",
+      metaFbc: null,
+      metaFbp: null,
+      metaUserAgent: null,
+      metaMessagingEventAt: null,
+      attributionUtmId: null,
+      attributionUtmCampaign: null,
+      lead: { ctwaClid: "ARAk123" },
+    } as never)
+
+    await expect(sendMetaPurchaseForOrder(order)).resolves.toEqual({ sent: true })
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit]
+    expect(url).toContain("/DATASET/events")
+    const body = JSON.parse(String(init.body))
+    expect(body.data[0].action_source).toBe("business_messaging")
+    expect(body.data[0].user_data.ctwa_clid).toBe("ARAk123")
+  })
+
+  it("sin click-id va al píxel con los identificadores del clic web", async () => {
+    mockAttribution.mockResolvedValue({
+      id: "order-123",
+      metaFbc: "fb.1.2.ABC",
+      metaFbp: "fb.1.2.999",
+      metaUserAgent: "Mozilla/5.0",
+      metaMessagingEventAt: null,
+      attributionUtmId: "120212",
+      attributionUtmCampaign: "cyber_monday",
+      lead: null,
+    } as never)
+
+    await expect(sendMetaPurchaseForOrder(order)).resolves.toEqual({ sent: true })
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit]
+    expect(url).toContain("/PIXEL/events")
+    const body = JSON.parse(String(init.body))
+    expect(body.data[0].action_source).toBe("website")
+    expect(body.data[0].user_data.fbc).toBe("fb.1.2.ABC")
+    expect(body.data[0].user_data.client_user_agent).toBe("Mozilla/5.0")
+    expect(mockClaim).not.toHaveBeenCalled()
+  })
+
+  it("no vuelve a enviar si otra notificación de la pasarela ya ganó la guarda", async () => {
+    mockAttribution.mockResolvedValue({
+      id: "order-123",
+      metaFbc: null,
+      metaFbp: null,
+      metaUserAgent: null,
+      metaMessagingEventAt: new Date(),
+      attributionUtmId: null,
+      attributionUtmCampaign: null,
+      lead: { ctwaClid: "ARAk123" },
+    } as never)
+    mockClaim.mockResolvedValue(false)
+
+    // Meta no deduplica los eventos de mensajería: si se envía dos veces, los
+    // ingresos de la campaña quedan inflados y el ROAS miente hacia arriba.
+    await expect(sendMetaPurchaseForOrder(order)).resolves.toEqual({
+      sent: false,
+      reason: "already-sent",
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("si no se puede leer la atribución, igual reporta la venta por la web", async () => {
+    mockAttribution.mockRejectedValue(new Error("base caída"))
+
+    await expect(sendMetaPurchaseForOrder(order)).resolves.toEqual({ sent: true })
+
+    const [url] = vi.mocked(fetch).mock.calls[0] as [string]
+    expect(url).toContain("/PIXEL/events")
   })
 })
