@@ -1,5 +1,7 @@
 import "server-only"
 import type { Prisma, WebEventType } from "@prisma/client"
+import { campaignWindow } from "@/lib/analytics/campaign-window"
+import { normalizeUtmValue } from "@/lib/analytics/utm"
 import { prisma } from "../db/prisma"
 
 export interface UpsertWebVisitorInput {
@@ -13,6 +15,8 @@ export interface UpsertWebVisitorInput {
     campaign: string | null
     content: string | null
     term: string | null
+    /** `utm_id`: id de campaña de Meta, llave del cruce con la inversión. */
+    id: string | null
   }
 }
 
@@ -35,25 +39,44 @@ export async function upsertWebVisitor(input: UpsertWebVisitorInput) {
       utmCampaign: input.utm.campaign,
       utmContent: input.utm.content,
       utmTerm: input.utm.term,
+      utmId: input.utm.id,
     },
     update: { lastSeenAt: new Date() },
-    select: { id: true },
+    select: { id: true, metaFbc: true },
   })
 
-  if (input.utm.campaign || input.utm.source) {
+  if (input.utm.campaign || input.utm.source || input.utm.id) {
     await prisma.webVisitor.updateMany({
-      where: { id: visitor.id, utmCampaign: null, utmSource: null },
+      where: { id: visitor.id, utmCampaign: null, utmSource: null, utmId: null },
       data: {
         utmSource: input.utm.source,
         utmMedium: input.utm.medium,
         utmCampaign: input.utm.campaign,
         utmContent: input.utm.content,
         utmTerm: input.utm.term,
+        utmId: input.utm.id,
       },
     })
   }
 
   return visitor
+}
+
+/**
+ * Cambia el `fbc` de respaldo del visitante solo si sigue valiendo `expected`
+ * (escritura condicional: si otra pestaña ya lo cambió, no se pisa). `next`
+ * en `null` lo borra, que es lo que pasa cuando la persona rechaza las cookies.
+ */
+export async function replaceVisitorMetaFbc(
+  visitorId: string,
+  expected: string | null,
+  next: string | null,
+): Promise<boolean> {
+  const result = await prisma.webVisitor.updateMany({
+    where: { id: visitorId, metaFbc: expected },
+    data: { metaFbc: next },
+  })
+  return result.count > 0
 }
 
 export interface CreateWebEventInput {
@@ -356,4 +379,69 @@ export async function findUtmCampaignPerformance(
     checkoutStarters: Number(row.checkout_starters),
     buyers: Number(row.buyers),
   }))
+}
+
+export interface CampaignRevenueRow {
+  /** `utm_id` normalizado. `null` = el pedido no trae id de campaña. */
+  utmId: string | null
+  /**
+   * `utm_campaign` más reciente, solo para mostrar. Con `utmId` null y nombre,
+   * el enlace traía campaña pero no `utm_id`; con ambos null, la venta fue directa.
+   */
+  campaign: string | null
+  orders: number
+  revenue: number
+}
+
+/**
+ * Ventas pagadas por campaña, según la atribución congelada en el pedido. No
+ * cruza con `WebVisitor`: el pedido ya guarda de dónde venía la persona.
+ *
+ * Solo cuenta ventas reales (pago aprobado y no cancelado), cortadas por la
+ * fecha de pago en el mismo borde de días que la inversión. Los pedidos sin
+ * `utm_id` no se descartan: van agrupados por nombre o a «directo».
+ */
+export async function findCampaignRevenue(
+  days: number,
+  now: Date = new Date(),
+): Promise<CampaignRevenueRow[]> {
+  const { sinceInstant } = campaignWindow(days, now)
+  const groups = await prisma.order.groupBy({
+    by: ["attributionUtmId", "attributionUtmCampaign"],
+    where: {
+      paymentStatus: "APPROVED",
+      status: { not: "CANCELLED" },
+      paidAt: { gte: sinceInstant },
+    },
+    _count: { _all: true },
+    _sum: { total: true },
+    _max: { paidAt: true },
+  })
+
+  // Un mismo id puede llegar con varios nombres (la campaña se renombró): se
+  // suman bajo el id y se muestra el nombre del pago más reciente.
+  const merged = new Map<string, { row: CampaignRevenueRow; nameAt: number }>()
+  for (const group of groups) {
+    const utmId = normalizeUtmValue(group.attributionUtmId)
+    const name = group.attributionUtmCampaign?.trim() || null
+    const nameKey = normalizeUtmValue(name)
+    const key = utmId ? `id:${utmId}` : nameKey ? `nombre:${nameKey}` : "directo"
+    const paidAt = group._max.paidAt?.getTime() ?? 0
+
+    const entry = merged.get(key) ?? {
+      row: { utmId, campaign: null, orders: 0, revenue: 0 },
+      nameAt: -1,
+    }
+    entry.row.orders += group._count._all
+    entry.row.revenue += Number(group._sum.total ?? 0)
+    if (name && paidAt > entry.nameAt) {
+      entry.row.campaign = name
+      entry.nameAt = paidAt
+    }
+    merged.set(key, entry)
+  }
+
+  return [...merged.values()]
+    .map(({ row }) => ({ ...row, revenue: Math.round(row.revenue * 100) / 100 }))
+    .sort((a, b) => b.revenue - a.revenue)
 }

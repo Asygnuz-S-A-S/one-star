@@ -476,6 +476,49 @@ llega un `fbclid` distinto.
 (mensajería; el token necesita `whatsapp_business_manage_events` con acceso
 avanzado), y `metaAdAccountId` + `metaMarketingToken` (inversión, permiso
 `ads_read`). Si faltan, el canal correspondiente no envía nada y lo registra.
+Se cargan en **Admin → Integraciones → Marketing**; los tokens y los ids de
+WhatsApp son de solo escritura y el admin solo ve `••••1234`.
+
+**El `fbclid` y el consentimiento.** `/api/track` lee la cookie
+`onestar_cookie_consent`: sin `accepted` no guarda nada del clic, y con
+`rejected` borra el `WebVisitor.metaFbc` que hubiera. En la primera visita el hit
+de aterrizaje sale *antes* de que la persona conteste el banner, así que
+`WebAnalytics` guarda en memoria (nunca en el dispositivo) la URL de aterrizaje
+con su `fbclid` y la hora del clic, y la reenvía con `replay: "consent"` cuando
+llega `onestar_cookie_consent_changed`. El reenvío no crea `WebEvent` (la vista
+ya contó) ni vuelve a escribir UTM, y el `fbc` lleva la hora del clic que manda
+el navegador, acotada a los últimos 7 días. Aceptar, rechazar y volver a aceptar
+deja el mismo valor.
+
+**Inversión (API de Marketing).** `meta-insights.service.ts` pide
+`/act_<cuenta>/insights` con `level=campaign` y `time_increment=1` (token en la
+cabecera `Authorization`, nunca en la URL ni en los logs; timeout de 8 s; como
+mucho 20 páginas y solo sigue `paging.next` hacia `graph.facebook.com`). El
+gasto llega como texto en la moneda de la cuenta (`account_currency`), que se
+guarda tal cual. `syncAdSpend()` (`ad-spend.service.ts`) re-baja los últimos 30
+días y hace upsert por `[adAccountId, campaignId, date]`: re-sincronizar
+sobrescribe, nunca suma. Si la descarga llegó completa, borra del rango los días
+que Meta dejó de reportar (gasto reajustado a cero). Se dispara con el botón
+«Sincronizar inversión» (Analítica e Integraciones, solo Super Admin); todavía
+no hay sincronización programada.
+
+**ROAS en `/admin/analitica`.** `findCampaignRevenue` agrupa `Order` por
+`attributionUtmId`: solo ventas reales (`paymentStatus = APPROVED`, no
+`CANCELLED`), cortadas por `paidAt`. Ingresos e inversión usan la misma ventana
+en días calendario de Colombia (`lib/analytics/campaign-window.ts`), no "las
+últimas 24 h" del resto del panel. Ninguna fila se descarta: campaña con gasto y
+sin ventas = ROAS 0; inversión en cero = ROAS vacío (nunca se divide por cero);
+ventas con un `utm_id` sin gasto = «sin inversión cruzada»; ventas con
+`utm_campaign` pero sin `utm_id` = «sin utm_id» (enlace mal etiquetado); sin
+nada = «Directo / sin campaña». Si la cuenta publicitaria no está en COP, esa
+fila no calcula ROAS en vez de dividir monedas distintas.
+
+**UTM normalizadas.** `readUtm()` guarda `utm_source`, `utm_medium`,
+`utm_campaign` y `utm_id` en minúsculas y con espacios colapsados
+(`Cyber_Monday` = `cyber_monday`); `utm_content` y `utm_term` quedan tal cual
+porque pueden ser ids sensibles a mayúsculas. La migración
+`20261130030000_normalizar_utm_visitantes` aplicó lo mismo al histórico de
+`WebVisitor`.
 
 ## Variables de Entorno Requeridas
 
@@ -518,7 +561,7 @@ ERP_CATALOG_WRITES_ENABLED="false" # Fail-closed: habilitar solo tras validar dr
 DISABLE_INTERNAL_CRON=""          # "1" apaga los cron internos; usar solo con disparador externo
 CRON_SECRET=""                    # (opcional) Protege /api/cron/sync-erp para disparadores externos
 
-# Marketing / Meta (píxel y API de Conversiones se configuran en /admin/integraciones)
+# Marketing / Meta (píxel, conversiones, mensajería e inversión se configuran en /admin/integraciones; no usan variables)
 META_CATALOG_TOKEN=""             # OBLIGATORIA para el feed: /api/meta/catalogo exige ?token=<valor>; sin ella responde 404
 
 # Correos transaccionales (Resend — ver src/server/email/)

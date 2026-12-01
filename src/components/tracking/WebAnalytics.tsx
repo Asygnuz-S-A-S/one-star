@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useRef } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
+import { COOKIE_CONSENT_EVENT } from "@/lib/cookies/consent"
 
 /**
  * Analítica propia: manda cada vista a `/api/track`, en nuestro dominio.
@@ -17,8 +18,31 @@ export function isAdminPath(pathname: string): boolean {
   return pathname === "/admin" || pathname.startsWith("/admin/")
 }
 
-export function sendHit(path: string, query: string, referrer: string): void {
-  const body = JSON.stringify({ path, query, referrer: referrer || null })
+/** Reenvío al decidir sobre cookies: no cuenta como vista (ver `/api/track`). */
+export interface ConsentReplay {
+  replay: "consent"
+  /** Cuándo llegó el `fbclid` (ms): el `fbc` debe llevar la hora del clic, no la de aceptar. */
+  clickedAt?: number
+}
+
+/** Aterrizaje desde un anuncio, guardado SOLO en memoria hasta que la persona decida. */
+export interface PendingAdClick {
+  path: string
+  query: string
+  clickedAt: number
+}
+
+export function hasFbclid(query: string): boolean {
+  return new URLSearchParams(query).has("fbclid")
+}
+
+export function sendHit(
+  path: string,
+  query: string,
+  referrer: string,
+  replay?: ConsentReplay,
+): void {
+  const body = JSON.stringify({ path, query, referrer: referrer || null, ...replay })
 
   try {
     if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
@@ -37,10 +61,36 @@ export function sendHit(path: string, query: string, referrer: string): void {
   }
 }
 
+/**
+ * Qué mandar cuando cambia el consentimiento. Al aceptar se reenvía la URL de
+ * aterrizaje con su `fbclid` (en la primera visita el hit salió ANTES del banner,
+ * así que el servidor no lo guardó). Al rechazar se avisa para que borre el clic
+ * guardado. Repetir aceptar/rechazar es idempotente del lado del servidor.
+ */
+export function consentReplayFor(
+  consent: unknown,
+  pending: PendingAdClick | null,
+  currentPath: string,
+): { path: string; query: string; replay: ConsentReplay } | null {
+  if (consent === "accepted") {
+    if (!pending) return null
+    return {
+      path: pending.path,
+      query: pending.query,
+      replay: { replay: "consent", clickedAt: pending.clickedAt },
+    }
+  }
+  if (consent === "rejected") {
+    return { path: currentPath, query: "", replay: { replay: "consent" } }
+  }
+  return null
+}
+
 function WebAnalyticsTracker() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const lastHit = useRef<string | null>(null)
+  const pendingAdClick = useRef<PendingAdClick | null>(null)
 
   useEffect(() => {
     if (!pathname || isAdminPath(pathname)) return
@@ -51,8 +101,23 @@ function WebAnalyticsTracker() {
     if (lastHit.current === key) return
     lastHit.current = key
 
+    if (hasFbclid(query)) {
+      pendingAdClick.current = { path: pathname, query, clickedAt: Date.now() }
+    }
     sendHit(pathname, query, typeof document === "undefined" ? "" : document.referrer)
   }, [pathname, searchParams])
+
+  useEffect(() => {
+    function handleConsent(event: Event) {
+      const currentPath = window.location.pathname
+      if (isAdminPath(currentPath)) return
+      const consent = (event as CustomEvent<{ consent?: unknown }>).detail?.consent
+      const replay = consentReplayFor(consent, pendingAdClick.current, currentPath)
+      if (replay) sendHit(replay.path, replay.query, "", replay.replay)
+    }
+    window.addEventListener(COOKIE_CONSENT_EVENT, handleConsent)
+    return () => window.removeEventListener(COOKIE_CONSENT_EVENT, handleConsent)
+  }, [])
 
   return null
 }
