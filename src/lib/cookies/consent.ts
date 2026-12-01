@@ -1,5 +1,10 @@
-import { useSyncExternalStore } from "react"
-
+/**
+ * Este módulo lo importan Server Components y rutas de API (p. ej. `/api/track`,
+ * que lee la cookie de consentimiento del lado del servidor), así que NO puede
+ * importar hooks de React: hacerlo rompe el build con "You're importing a module
+ * that depends on useSyncExternalStore into a React Server Component module".
+ * Lo que necesite estado reactivo va en un módulo aparte marcado "use client".
+ */
 export const COOKIE_CONSENT_KEY = "onestar_cookie_consent"
 export const COOKIE_CONSENT_EVENT = "onestar_cookie_consent_changed"
 export const COOKIE_BANNER_OPEN_EVENT = "onestar_open_cookie_banner"
@@ -28,20 +33,4 @@ export function setCookieConsent(status: CookieConsentStatus): void {
 export function openCookieBanner(): void {
   if (typeof window === "undefined") return
   window.dispatchEvent(new CustomEvent(COOKIE_BANNER_OPEN_EVENT))
-}
-
-function subscribeToConsent(callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {}
-  window.addEventListener(COOKIE_CONSENT_EVENT, callback)
-  return () => {
-    window.removeEventListener(COOKIE_CONSENT_EVENT, callback)
-  }
-}
-
-export function useCookieConsent(): CookieConsentStatus | null {
-  return useSyncExternalStore(
-    subscribeToConsent,
-    getCookieConsent,
-    () => null
-  )
 }
