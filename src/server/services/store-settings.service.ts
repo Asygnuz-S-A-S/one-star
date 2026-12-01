@@ -93,6 +93,17 @@ export interface MetaConversionsCredentials {
   testEventCode: string | null
 }
 
+/**
+ * Credenciales de la API de Conversiones para mensajería: las ventas que nacen
+ * en un anuncio de Click-to-WhatsApp no van al píxel, van al dataset de la
+ * cuenta de WhatsApp Business y con un token de otros permisos.
+ */
+export interface MetaMessagingCredentials {
+  datasetId: string
+  whatsappBusinessId: string
+  accessToken: string
+}
+
 const TOKEN_HINT_LENGTH = 4
 
 function toDTO(raw: {
@@ -451,6 +462,26 @@ export async function getMetaPixelPublicConfig(): Promise<MetaPixelPublicConfig 
   const settings = await findStoreSettings()
   if (!settings.metaPixelEnabled || !settings.metaPixelId) return null
   return { pixelId: settings.metaPixelId }
+}
+
+/**
+ * Credenciales para la API de Conversiones de mensajería. `null` = no enviar.
+ * No depende de `metaPixelEnabled`: es otro canal, con su propio dataset.
+ */
+export async function getMetaMessagingCredentials(): Promise<MetaMessagingCredentials | null> {
+  const settings = await findStoreSettings()
+  if (
+    !settings.metaWhatsappDatasetId ||
+    !settings.metaWhatsappBusinessId ||
+    !settings.metaMessagingToken
+  ) {
+    return null
+  }
+  return {
+    datasetId: settings.metaWhatsappDatasetId,
+    whatsappBusinessId: settings.metaWhatsappBusinessId,
+    accessToken: settings.metaMessagingToken,
+  }
 }
 
 /** Credenciales para la API de Conversiones. `null` = no enviar eventos. */

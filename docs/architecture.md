@@ -419,6 +419,54 @@ Reglas:
   `ERPCatalogVariant.stockByLocation` y `IERPAdapter.listStockLocations?()`. Un ERP que no
   distinga sedes simplemente no los informa y la tienda sigue funcionando con el total.
 
+## Atribución de pauta y ROAS
+
+El problema que resuelve: Meta recibía las compras pero no podía amarrarlas a
+ningún clic de anuncio, así que el ROAS quedaba en blanco en el administrador de
+anuncios. No faltaba el evento, faltaban los identificadores del clic.
+
+**Dónde vive el dato.** La atribución se congela en el `Order` al momento de
+comprar (`attributionUtm*`, `webVisitorId`, `metaFbc`, `metaFbp`,
+`metaUserAgent`). Tres razones: el primer toque del `WebVisitor` se puede perder
+(cookie borrada, otro dispositivo), el webhook de pago corre sin navegador y no
+puede leer cookies, y sumar plata por campaña necesita un dato inmutable.
+`buildPurchaseAttribution` (`attribution.service.ts`) lo arma en la acción del
+checkout; si falla, el pedido se crea igual: medir no puede tumbar una compra.
+
+**El cruce es por id, no por nombre.** `attributionUtmId` viene de
+`utm_id={{campaign.id}}`, que Meta rellena solo. Los nombres de campaña se
+reescriben en el administrador de anuncios y se escriben con variaciones de
+mayúsculas; el id no cambia. Los anuncios deben llevar el parámetro de URL
+`utm_id={{campaign.id}}&utm_source=meta&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.id}}&utm_term={{adset.id}}`.
+
+**Dos canales, y cada pedido va por uno solo** (`meta-conversions.service.ts`):
+
+| Origen de la venta | `action_source` | Endpoint | Llave |
+|---|---|---|---|
+| Web | `website` | `/{pixelId}/events` | `fbc`, `fbp` |
+| Click-to-WhatsApp | `business_messaging` | `/{datasetId}/events` | `ctwa_clid` del lead |
+
+Mandar el mismo pedido por los dos lo contaría dos veces: la deduplicación por
+`event_id` solo existe en el canal de la web. En el de mensajería **Meta no
+deduplica** (lo dice su documentación), así que la guarda es nuestra:
+`claimMetaMessagingEvent` hace un UPDATE condicional sobre
+`metaMessagingEventAt: null` y solo se envía si esa escritura gana. Si el envío
+falla no se libera la guarda: un evento perdido se reenvía a mano mirando el log
+(`[meta-capi-wa]`), mientras que un duplicado infla los ingresos de la campaña y
+empuja a subirle presupuesto a una pauta que no está vendiendo.
+
+**Consentimiento.** `_fbc` y `_fbp` solo existen si la persona aceptó cookies y
+el píxel cargó, así que el consentimiento se respeta por construcción. El
+user-agent solo se guarda cuando hay alguno de los dos. Los UTM son datos
+propios y la analítica de la tienda ya los registra sin consentimiento.
+
+**Credenciales** (todas en `StoreSettings`, nunca en el cliente):
+`metaPixelId` + `metaAccessToken` (píxel y conversiones web),
+`metaWhatsappDatasetId` + `metaWhatsappBusinessId` + `metaMessagingToken`
+(mensajería; el token necesita `whatsapp_business_manage_events` con acceso
+avanzado), y `metaAdAccountId` + `metaMarketingToken` (inversión, permiso
+`ads_read`). Si faltan, el canal correspondiente no envía nada y lo registra.
+
 ## Variables de Entorno Requeridas
 
 > Inventario completo y comentado: **`.env.example`** (versionado).

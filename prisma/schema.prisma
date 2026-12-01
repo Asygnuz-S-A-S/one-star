@@ -396,6 +396,12 @@ model Order {
   metaFbc                 String?
   metaFbp                 String?
   metaUserAgent           String?
+  /// Cuándo se le avisó a Meta de esta venta por el canal de mensajería.
+  /// Meta NO deduplica los eventos de mensajería (lo dice su documentación), así
+  /// que la guarda es nuestra: se escribe con un UPDATE condicional y solo se
+  /// envía el evento si esa escritura gana. Sin esto, un reintento de la pasarela
+  /// o un «marcar como pagado» a mano inflarían los ingresos de la campaña.
+  metaMessagingEventAt    DateTime?
   items                   OrderItem[]
   createdAt               DateTime         @default(now())
   updatedAt               DateTime         @updatedAt
@@ -772,6 +778,12 @@ model StoreSettings {
   /// permiso `ads_read` para bajar la inversión. Secretos: nunca salen al cliente.
   metaAdAccountId        String?
   metaMarketingToken     String?
+  /// API de Conversiones para mensajería (ventas que nacen en Click-to-WhatsApp).
+  /// Es otro endpoint y otros permisos que el píxel: va al dataset de la cuenta de
+  /// WhatsApp Business, con un token que tenga `whatsapp_business_manage_events`.
+  metaWhatsappDatasetId  String?
+  metaWhatsappBusinessId String?
+  metaMessagingToken     String?
   catalogSource          String   @default("ARCHIVO")
   /// Umbral de envío estándar gratis, en pesos.
   freeShippingThreshold  Int      @default(299900)
