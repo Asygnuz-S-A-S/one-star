@@ -35,6 +35,7 @@ describe("findVisitorAttribution", () => {
       select: {
         id: true,
         utmId: true,
+        metaFbc: true,
         utmSource: true,
         utmMedium: true,
         utmCampaign: true,

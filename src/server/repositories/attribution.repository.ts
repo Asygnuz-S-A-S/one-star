@@ -4,6 +4,8 @@ import { prisma } from "../db/prisma"
 export interface VisitorAttribution {
   id: string
   utmId: string | null
+  /** `fbc` armado en el servidor; respaldo cuando no llegó la cookie `_fbc`. */
+  metaFbc: string | null
   utmSource: string | null
   utmMedium: string | null
   utmCampaign: string | null
@@ -22,6 +24,7 @@ export async function findVisitorAttribution(anonId: string): Promise<VisitorAtt
     select: {
       id: true,
       utmId: true,
+      metaFbc: true,
       utmSource: true,
       utmMedium: true,
       utmCampaign: true,

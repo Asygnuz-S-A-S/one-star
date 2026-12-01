@@ -460,6 +460,16 @@ el píxel cargó, así que el consentimiento se respeta por construcción. El
 user-agent solo se guarda cuando hay alguno de los dos. Los UTM son datos
 propios y la analítica de la tienda ya los registra sin consentimiento.
 
+**Respaldo del `fbc`.** Un bloqueador de anuncios tumba el píxel aunque la
+persona haya aceptado cookies, y ahí se pierde el `_fbc`. Por eso el servidor
+arma su propio `fbc` desde el `fbclid` (formato `fb.1.<ms>.<fbclid>`) y lo
+guarda en `WebVisitor.metaFbc`, solo con consentimiento. La cookie le gana al
+respaldo porque el píxel la refresca con cada clic nuevo. A diferencia de los
+UTM, **el `fbc` no es de primer toque**: Meta solo empareja dentro de los 7 días
+siguientes al clic, así que conservar el primero para siempre lo dejaría vencido
+justo cuando la persona vuelve por otro anuncio y compra. Se reemplaza cuando
+llega un `fbclid` distinto.
+
 **Credenciales** (todas en `StoreSettings`, nunca en el cliente):
 `metaPixelId` + `metaAccessToken` (píxel y conversiones web),
 `metaWhatsappDatasetId` + `metaWhatsappBusinessId` + `metaMessagingToken`

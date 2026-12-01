@@ -21,7 +21,11 @@ import { findVisitorAttribution } from "@/server/repositories/attribution.reposi
 export interface PurchaseAttributionInput {
   /** Cookie `os_vid`: el visitante de la analítica propia. */
   visitorAnonId?: string | null
-  /** Cookie `_fbc`, que el píxel crea a partir del `fbclid` del anuncio. */
+  /**
+   * Cookie `_fbc`, que el píxel crea a partir del `fbclid` del anuncio. Si no
+   * llegó (bloqueador de anuncios), se cae al que el servidor armó en el
+   * visitante. La cookie manda porque el píxel la refresca con cada clic nuevo.
+   */
   fbc?: string | null
   /** Cookie `_fbp` del píxel. */
   fbp?: string | null
@@ -90,8 +94,9 @@ export async function buildPurchaseAttribution(
     attributionUtmContent: clean(visitor?.utmContent),
     attributionUtmTerm: clean(visitor?.utmTerm),
     webVisitorId: anonId,
-    metaFbc: fbc,
+    metaFbc: fbc ?? clean(visitor?.metaFbc),
     metaFbp: fbp,
-    metaUserAgent: fbc || fbp ? clean(input.userAgent, MAX_USER_AGENT_LENGTH) : null,
+    metaUserAgent:
+      fbc || fbp || visitor?.metaFbc ? clean(input.userAgent, MAX_USER_AGENT_LENGTH) : null,
   }
 }

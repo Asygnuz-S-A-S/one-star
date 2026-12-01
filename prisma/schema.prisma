@@ -999,6 +999,13 @@ model WebVisitor {
   /// Id de campaña del anuncio (`utm_id`). Meta lo rellena con {{campaign.id}} y
   /// es la llave estable para cruzar con la inversión: los nombres se reescriben.
   utmId       String?
+  /// `fbc` armado en el servidor desde el `fbclid` del anuncio, como respaldo de
+  /// la cookie `_fbc` cuando un bloqueador tumba el píxel. A diferencia de los
+  /// UTM, este NO es de primer toque: Meta solo empareja dentro de los 7 días
+  /// siguientes al clic, así que guardar el primero para siempre lo deja vencido
+  /// justo cuando la persona vuelve por otro anuncio y compra. Se reemplaza
+  /// cuando llega un `fbclid` distinto.
+  metaFbc     String?
   device      String?
   /// Se llenan cuando el visitante se identifica (sesión, lead de WhatsApp).
   userId      String?
