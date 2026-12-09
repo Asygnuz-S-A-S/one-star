@@ -386,10 +386,12 @@ en Commerce Manager → Catálogo → Fuentes de datos → **Feed programado**.
   con un token equivocado, responde 404. El feed expone el catálogo con
   existencias, así que no puede quedar abierto por olvidar una variable.
 - Se cachea una hora en el borde (`s-maxage=3600`), tope de 5000 items.
-- Las fotos de Cloudinary se envían cuadradas con relleno blanco
-  (`c_pad,ar_1:1,b_white,w_1080`) porque las fotos de producto son horizontales y
-  los anuncios las recortan a 1:1 o 4:5. Las URLs que ya traen transformación o
-  no son de Cloudinary se envían igual.
+- Las fotos de Cloudinary se envían cuadradas de 1080 con relleno blanco porque las
+  fotos de producto son horizontales y los anuncios las recortan a 1:1 o 4:5. Antes de
+  rellenar se recorta el margen de fondo (`e_trim:30`) y el producto se encaja en
+  900×900, así todos ocupan lo mismo del cuadro (antes iban del 40 % al 90 %). Se pide
+  `q_auto:best` porque muchas fotos ya llegaron comprimidas. Las URLs que ya traen
+  transformación o no son de Cloudinary se envían igual.
 
 ### Validación
 Zod valida en la capa de `validators/` antes de llamar servicios. Los errores se devuelven tipados.

@@ -267,6 +267,20 @@ describe("toMetaSquareImage", () => {
     )
   })
 
+  it("recorta el margen de cada foto y deja el mismo aire en todas, sin bajar calidad", () => {
+    const steps = META_SQUARE_TRANSFORM.split("/")
+    // Primero se quita el margen propio de la foto; si no, el tamaño del tenis depende de cómo se tomó.
+    expect(steps[0]).toMatch(/^e_trim(:\d+)?$/)
+    // El último paso solo rellena (lpad): si agrandara, el producto quedaría pegado al borde.
+    expect(steps.at(-1)).toContain("c_lpad,w_1080,h_1080,b_white")
+    expect(steps.at(-1)).toContain("q_auto:best")
+  })
+
+  it("no duplica la transformación si la URL ya pasó por ella", () => {
+    const once = toMetaSquareImage("https://res.cloudinary.com/demo/image/upload/v123/one-star/productos/tenis.jpg")
+    expect(toMetaSquareImage(once)).toBe(once)
+  })
+
   it("no toca URLs que ya traen transformación ni las que no son de Cloudinary", () => {
     const withTransform = "https://res.cloudinary.com/demo/image/upload/c_fill,w_800/v1/tenis.jpg"
     expect(toMetaSquareImage(withTransform)).toBe(withTransform)
