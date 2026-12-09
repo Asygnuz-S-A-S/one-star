@@ -70,7 +70,10 @@ export async function POST(request: Request) {
     )
   }
 
-  const phoneLimit = await checkLeadPhoneRateLimit(request.headers, parsed.data.waPhone)
+  const phoneLimit = await checkLeadPhoneRateLimit(
+    request.headers,
+    parsed.data.waPhone ?? parsed.data.waUserId ?? ""
+  )
   if (!phoneLimit.allowed) {
     return NextResponse.json(
       { error: "Límite de peticiones por teléfono excedido. Intenta más tarde." },
