@@ -57,11 +57,19 @@ export function absoluteUrl(url: string, siteUrl: string): string {
 
 /**
  * Las fotos de producto son horizontales (3:2 o 4:3) y los anuncios de Meta las recortan a
- * cuadrado o 4:5, cortando el tenis. Para Cloudinary pedimos una versión cuadrada con relleno
- * blanco (c_pad): el producto se ve completo. Otras URLs o las que ya traen transformación
- * se dejan igual.
+ * cuadrado o 4:5, cortando el tenis. Además cada foto trae un margen blanco distinto: con solo
+ * rellenar a cuadrado, el tenis salía al 40 % del cuadro en unas y al 90 % en otras, y en el
+ * anuncio se veía a veces diminuto y a veces enorme. Para Cloudinary se pide, en cadena:
+ *   1. `e_trim:30`: quita el margen de fondo (tolera el gris degradado de algunas fotos).
+ *   2. `c_pad,w_900,h_900`: encaja el producto en 900×900 sin cortarlo.
+ *   3. `c_lpad,w_1080,h_1080`: agrega el margen blanco hasta 1080 sin volver a agrandar,
+ *      así todos quedan con el mismo aire alrededor.
+ *   4. `q_auto:best`: muchas fotos llegaron ya comprimidas; no se les quita más calidad
+ *      antes de que Meta las vuelva a comprimir.
+ * Otras URLs o las que ya traen transformación se dejan igual.
  */
-export const META_SQUARE_TRANSFORM = "c_pad,ar_1:1,b_white,w_1080,f_jpg,q_auto"
+export const META_SQUARE_TRANSFORM =
+  "e_trim:30/c_pad,w_900,h_900,b_white/c_lpad,w_1080,h_1080,b_white,f_jpg,q_auto:best"
 
 export function toMetaSquareImage(url: string): string {
   const match = url.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.+)$/)
