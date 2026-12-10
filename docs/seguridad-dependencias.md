@@ -41,7 +41,7 @@ conviven varias, para no forzar a un consumidor a una API que no espera.
 | `brace-expansion@1`, `brace-expansion@5` | `eslint`, `@typescript-eslint/parser`, `@sentry/nextjs` | Ambas líneas están instaladas a la vez; parches a GHSA-qhr7-859c-m2p7 y GHSA-6j4f-fj2g-mc7p en 1.1.21 y 5.0.12 |
 | `browserslist` | `eslint-config-next` → `@babel/core` | El padre fija un rango anterior al parche |
 | `deepmerge-ts` | `@prisma/config` | `@prisma/config` fija la versión exacta `7.1.5`; el parche solo existe en 8.x |
-| `dompurify` | `@monaco-editor/react` → `monaco-editor` | Monaco empaqueta una versión anterior; parche a GHSA-p98j-92pf-mc4p en 3.4.16 |
+| `dompurify` | `@monaco-editor/react` → `monaco-editor` | Monaco empaqueta una versión anterior; parches a GHSA-p98j-92pf-mc4p (3.4.16) y GHSA-hrxw-jjj6-2g2j (3.5.0) |
 | `fast-uri@3` | `@sentry/nextjs` → `webpack` → `ajv` | Cadena de cuatro niveles; parche a GHSA-hrr3-gc8f-f4qj en 3.1.8 |
 | `js-yaml@4` | `eslint` → `@eslint/eslintrc` | El padre fija un rango anterior al parche |
 | `nanoid@3` | `@tailwindcss/postcss` → `postcss` | El padre fija un rango anterior al parche |
