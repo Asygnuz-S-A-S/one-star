@@ -522,6 +522,48 @@ porque pueden ser ids sensibles a mayúsculas. La migración
 `20261130030000_normalizar_utm_visitantes` aplicó lo mismo al histórico de
 `WebVisitor`.
 
+## Google Tag Manager, GA4 y Google Ads
+
+**Un solo contenedor.** Google Analytics 4 y Google Ads se configuran dentro de Google
+Tag Manager (contenedor `GTM-MQNJPJ8B`, cuenta "one star"). En el servidor solo se
+define `NEXT_PUBLIC_GTM_ID` (la variable que pasa `docker-compose.prod.yml`; `layout.tsx`
+también lee `GTM_CONTAINER_ID` si está en el entorno). `NEXT_PUBLIC_GA_MEASUREMENT_ID` y
+`NEXT_PUBLIC_GOOGLE_ADS_ID` quedan vacías: si se definen junto con GTM, GA4 cuenta cada
+vista y cada compra dos veces.
+
+**Cuándo carga.** `GoogleTagManager` solo se inyecta con el consentimiento de cookies
+aceptado y nunca en `/admin`.
+
+**Eventos de comercio.** `trackMetaEvent` (`src/lib/tracking/meta-pixel.ts`) también
+escribe el evento en `window.dataLayer` con el formato de comercio electrónico de GA4,
+mediante `src/lib/tracking/google-datalayer.ts`. Así Meta y Google ven el mismo embudo
+sin duplicar llamadas en los componentes.
+
+| Meta | dataLayer (GA4) | Dónde se dispara |
+|---|---|---|
+| ViewContent | `view_item` | ficha de producto |
+| AddToCart | `add_to_cart` | ficha, compra rápida, chat, bono de regalo |
+| InitiateCheckout | `begin_checkout` | checkout |
+| Purchase | `purchase` | página de éxito del pago |
+
+- Cada evento lleva `ecommerce.currency` (COP), `ecommerce.value` y `ecommerce.items`.
+- `item_id` es el `Product.id`, el mismo id del feed de Meta y del futuro feed de Merchant Center.
+- `purchase` lleva `transaction_id` = id del pedido, el mismo `eventId` que deduplica con
+  la API de Conversiones de Meta. Así Google no cuenta dos veces una recarga de la página de éxito.
+- Antes de cada evento se empuja `{ ecommerce: null }`.
+
+**Dentro de GTM** (se publica desde tagmanager.google.com, sin desplegar la tienda):
+- Etiqueta de Google `G-CB8YLTH0E4` en todas las páginas. Las vistas de las navegaciones
+  internas las mide la medición mejorada de GA4 (cambios de historial).
+- Eventos GA4 `view_item`, `add_to_cart`, `begin_checkout` y `purchase`, con los datos de
+  comercio electrónico tomados del dataLayer.
+- Vinculación de conversiones en todas las páginas.
+- Conversión "Compra" de Google Ads (`AW-17763674732`) en `purchase`, con valor, moneda y
+  `transaction_id`.
+
+**CSP.** `www.google.com` y `www.google.com.co` en `connect-src`, y `td.doubleclick.net`
+en `frame-src`, para las conversiones y audiencias de Google Ads.
+
 ## Variables de Entorno Requeridas
 
 > Inventario completo y comentado: **`.env.example`** (versionado).
