@@ -555,11 +555,13 @@ export default function LeadsManager({
                             )}
                           </div>
                           {lead.email && <div className="text-xs text-gray-500">{lead.email}</div>}
-                          {(lead.waPhone || lead.phone) && (
+                          {(lead.waPhone || lead.phone) ? (
                             <div className="text-xs text-emerald-700 font-mono mt-0.5">
                               📞 {lead.waPhone ?? lead.phone}
                             </div>
-                          )}
+                          ) : lead.waUserId ? (
+                            <div className="text-xs text-gray-500 mt-0.5">Sin número (usuario de WhatsApp)</div>
+                          ) : null}
                           {needsHumanById[lead.id] && lead.handoffReason && (
                             <div className="text-xs text-red-700 mt-1 line-clamp-2">
                               “{lead.handoffReason}”
@@ -809,7 +811,7 @@ export default function LeadsManager({
                             <div className="rounded-lg border border-gray-200 bg-white p-4 space-y-3">
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-2">
                                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#1C1C1C]">
-                                  Línea de tiempo de eventos — {lead.name} ({lead.waPhone ?? lead.phone})
+                                  Línea de tiempo de eventos — {lead.name} ({lead.waPhone ?? lead.phone ?? "sin número"})
                                 </h3>
                                 <div className="flex flex-wrap gap-2 text-xs text-[#4A4A4A]">
                                   {lead.utmSource && <span>Fuente: <strong>{lead.utmSource}</strong></span>}

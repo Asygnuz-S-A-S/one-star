@@ -223,7 +223,7 @@ esas condiciones para no sobrescribir una edición administrativa concurrente.
 - **Order** → estado logístico (enum `OrderStatus`: PENDING → PAID → SHIPPED → DELIVERED / CANCELLED), estado del pago (enum `PaymentStatus`: PENDING, APPROVED, REJECTED, FAILED, EXPIRED), `paidAt`, `paymentReference` (ref_payco), total, shipping (Json con dirección, método, costo y cupón), items. **Solo cuenta como venta cuando `paymentStatus = APPROVED`**: el pedido se crea PENDING al entrar al checkout de ePayco y pasa a PAID únicamente cuando la pasarela confirma (webhook `x_id_invoice` o consulta por `ref_payco` desde la página de respuesta). Los que nunca reciben notificación vencen pasadas 24 h vía `/api/cron/expire-orders` (`EXPIRED`; el cron es diario, así que en la práctica cierran entre 24 y 48 h); el correo de confirmación y el `Purchase` de Meta se disparan solo al aprobar el pago. **Reserva de stock (15 min):** al crear el pedido, `createOrderReservingStock` descuenta las unidades en la misma transacción con un decremento condicional (`stock >= cantidad`), así dos compradores no pueden llevarse la misma última unidad. El pedido queda con `stockReserved = true` y `stockReservedUntil = ahora + STOCK_RESERVATION_MINUTES` (`src/lib/stock-reservation.ts`). Si a esa hora el pedido sigue sin pago y sin referencia de la pasarela, `releaseExpiredStockReservations` devuelve las unidades. Lo corren el cron interno (cada minuto), `/api/cron/expire-orders` y cada nuevo `placeOrder`. Si hay referencia de pago (PSE o efectivo en curso), la reserva se mantiene hasta que ePayco apruebe o rechace. Al aprobarse el pago, `markOrderPaidWithStock` consume la reserva sin descontar otra vez; un pedido sin reserva (anterior al cambio, o con la reserva ya liberada) descuenta como antes. Cerrar un pedido sin pago (`closeUnpaidOrder`) también devuelve su reserva.
 - **OrderItem** → snapshot de precio, quantity, variante
 - **AbandonedCart** → email, cartData (Json), userId opcional, recoveredAt
-- **Lead / LeadEvent** → leads captados desde el asistente de WhatsApp (`waPhone` normalizado a dígitos, `name`, `ctwaClid`, `consentAt`, `optedOut`/`optedOutAt`, `shortCode`, `productSlug`, `utmSource`/`utmMedium`/`utmCampaign`/`utmContent`, `stage` con enum `LeadStage`: `NUEVO` → `INTERESADO` → `CARRITO` → `CHECKOUT` → `ABANDONO` → `COMPRO`) y su historial en `LeadEvent`. `Order.leadId` vincula la compra con el lead mediante la cookie firmada `os_lead` (30 días, `httpOnly`, `SameSite=Lax`) o el teléfono del pedido.
+- **Lead / LeadEvent** → leads captados desde el asistente de WhatsApp (`waPhone` normalizado a dígitos o `null` cuando WhatsApp manda al cliente sin número; `waUserId` = ID de usuario de WhatsApp con alcance de negocio (BSUID, "CO.…"), único, que llega con o sin teléfono. `POST /api/assistant/leads` acepta `waPhone`, `waUserId` o ambos: busca primero por teléfono, luego por ID, y completa el dato que le falte al lead sin quitarle el ID a otro; `name`, `ctwaClid`, `consentAt`, `optedOut`/`optedOutAt`, `shortCode`, `productSlug`, `utmSource`/`utmMedium`/`utmCampaign`/`utmContent`, `stage` con enum `LeadStage`: `NUEVO` → `INTERESADO` → `CARRITO` → `CHECKOUT` → `ABANDONO` → `COMPRO`) y su historial en `LeadEvent`. `Order.leadId` vincula la compra con el lead mediante la cookie firmada `os_lead` (30 días, `httpOnly`, `SameSite=Lax`) o el teléfono del pedido.
 
 ### Banners y Cupones
 - **Banner** → url, imageUrl, position, isActive, fechas
@@ -386,10 +386,12 @@ en Commerce Manager → Catálogo → Fuentes de datos → **Feed programado**.
   con un token equivocado, responde 404. El feed expone el catálogo con
   existencias, así que no puede quedar abierto por olvidar una variable.
 - Se cachea una hora en el borde (`s-maxage=3600`), tope de 5000 items.
-- Las fotos de Cloudinary se envían cuadradas con relleno blanco
-  (`c_pad,ar_1:1,b_white,w_1080`) porque las fotos de producto son horizontales y
-  los anuncios las recortan a 1:1 o 4:5. Las URLs que ya traen transformación o
-  no son de Cloudinary se envían igual.
+- Las fotos de Cloudinary se envían cuadradas de 1080 con relleno blanco porque las
+  fotos de producto son horizontales y los anuncios las recortan a 1:1 o 4:5. Antes de
+  rellenar se recorta el margen de fondo (`e_trim:30`) y el producto se encaja en
+  900×900, así todos ocupan lo mismo del cuadro (antes iban del 40 % al 90 %). Se pide
+  `q_auto:best` porque muchas fotos ya llegaron comprimidas. Las URLs que ya traen
+  transformación o no son de Cloudinary se envían igual.
 
 ### Validación
 Zod valida en la capa de `validators/` antes de llamar servicios. Los errores se devuelven tipados.
@@ -520,6 +522,48 @@ porque pueden ser ids sensibles a mayúsculas. La migración
 `20261130030000_normalizar_utm_visitantes` aplicó lo mismo al histórico de
 `WebVisitor`.
 
+## Google Tag Manager, GA4 y Google Ads
+
+**Un solo contenedor.** Google Analytics 4 y Google Ads se configuran dentro de Google
+Tag Manager (contenedor `GTM-MQNJPJ8B`, cuenta "one star"). En el servidor solo se
+define `NEXT_PUBLIC_GTM_ID` (la variable que pasa `docker-compose.prod.yml`; `layout.tsx`
+también lee `GTM_CONTAINER_ID` si está en el entorno). `NEXT_PUBLIC_GA_MEASUREMENT_ID` y
+`NEXT_PUBLIC_GOOGLE_ADS_ID` quedan vacías: si se definen junto con GTM, GA4 cuenta cada
+vista y cada compra dos veces.
+
+**Cuándo carga.** `GoogleTagManager` solo se inyecta con el consentimiento de cookies
+aceptado y nunca en `/admin`.
+
+**Eventos de comercio.** `trackMetaEvent` (`src/lib/tracking/meta-pixel.ts`) también
+escribe el evento en `window.dataLayer` con el formato de comercio electrónico de GA4,
+mediante `src/lib/tracking/google-datalayer.ts`. Así Meta y Google ven el mismo embudo
+sin duplicar llamadas en los componentes.
+
+| Meta | dataLayer (GA4) | Dónde se dispara |
+|---|---|---|
+| ViewContent | `view_item` | ficha de producto |
+| AddToCart | `add_to_cart` | ficha, compra rápida, chat, bono de regalo |
+| InitiateCheckout | `begin_checkout` | checkout |
+| Purchase | `purchase` | página de éxito del pago |
+
+- Cada evento lleva `ecommerce.currency` (COP), `ecommerce.value` y `ecommerce.items`.
+- `item_id` es el `Product.id`, el mismo id del feed de Meta y del futuro feed de Merchant Center.
+- `purchase` lleva `transaction_id` = id del pedido, el mismo `eventId` que deduplica con
+  la API de Conversiones de Meta. Así Google no cuenta dos veces una recarga de la página de éxito.
+- Antes de cada evento se empuja `{ ecommerce: null }`.
+
+**Dentro de GTM** (se publica desde tagmanager.google.com, sin desplegar la tienda):
+- Etiqueta de Google `G-CB8YLTH0E4` en todas las páginas. Las vistas de las navegaciones
+  internas las mide la medición mejorada de GA4 (cambios de historial).
+- Eventos GA4 `view_item`, `add_to_cart`, `begin_checkout` y `purchase`, con los datos de
+  comercio electrónico tomados del dataLayer.
+- Vinculación de conversiones en todas las páginas.
+- Conversión "Compra" de Google Ads (`AW-17763674732`) en `purchase`, con valor, moneda y
+  `transaction_id`.
+
+**CSP.** `www.google.com` y `www.google.com.co` en `connect-src`, y `td.doubleclick.net`
+en `frame-src`, para las conversiones y audiencias de Google Ads.
+
 ## Variables de Entorno Requeridas
 
 > Inventario completo y comentado: **`.env.example`** (versionado).
@@ -595,6 +639,10 @@ ANTHROPIC_MODEL=claude-sonnet-5  # Opcional; ya es el default
 # API del Asistente WhatsApp (n8n — ver /api/assistant/* y src/server/services/assistant-auth.service.ts)
 # GET /api/assistant/products acepta q, brand, gender, size, maxPrice, limit (1-5) y onSale=true
 # (solo productos en oferta: Black Week, descuentos por marca). salePrice != null = precio con descuento.
+# Si q no encuentra nada, repite la búsqueda quitando la última palabra (máx. 3 veces, nunca vacía) y responde
+# relaxedQuery + note para que el asistente presente esos productos como parecidos.
+# La búsqueda por texto (src/lib/search-terms.ts, también la de la tienda) recorta plurales y masculino/femenino
+# (negro/negra → "negr"), ignora palabras de relleno y la talla escrita después de "talla".
 ASSISTANT_API_KEY=...            # Clave requerida en x-assistant-key (sin ella los endpoints responden 503)
 ASSISTANT_RATE_LIMIT_PER_MIN=60  # Rate limit general por minuto (default: 60)
 ASSISTANT_PHONE_RATE_LIMIT_PER_MIN=30 # Rate limit por waPhone por minuto en rutas POST de leads (default: 30)

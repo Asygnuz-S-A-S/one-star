@@ -132,13 +132,14 @@ export async function authenticateAssistantRequest(req: Request): Promise<AuthRe
 }
 
 /**
- * Límite de peticiones por waPhone para las rutas de escritura de leads del asistente.
+ * Límite de peticiones por waPhone (o por ID de usuario de WhatsApp, si el cliente llegó sin número)
+ * para las rutas de escritura de leads del asistente.
  */
 export async function checkLeadPhoneRateLimit(
   headers: Headers,
   waPhone: string
 ): Promise<{ allowed: boolean; retryAfterSeconds?: number }> {
-  const normPhone = normalizeDigits(waPhone)
+  const normPhone = /[a-z]/i.test(waPhone) ? `uid:${waPhone.trim().toLowerCase()}` : normalizeDigits(waPhone)
   const maxPerPhonePerMin = Number(process.env.ASSISTANT_PHONE_RATE_LIMIT_PER_MIN) || 30
   return consumePublicRateLimit("assistant-lead-phone", headers, {
     max: maxPerPhonePerMin,

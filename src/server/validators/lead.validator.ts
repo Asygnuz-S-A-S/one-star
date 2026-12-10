@@ -39,6 +39,17 @@ export const waPhoneSchema = z
     message: "El teléfono waPhone debe contener entre 7 y 15 dígitos",
   })
 
+/**
+ * ID de usuario de WhatsApp con alcance de negocio (BSUID, p. ej. "CO.1234567890123456").
+ * Meta lo manda en from_user_id / user_id, con o sin teléfono.
+ */
+export const waUserIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z]{2}\.[A-Za-z0-9_-]{4,80}$/, {
+    message: "waUserId debe ser el ID de usuario de WhatsApp (p. ej. CO.123…)",
+  })
+
 export const leadStageSchema = z.enum([
   "NUEVO",
   "INTERESADO",
@@ -61,7 +72,9 @@ export const leadTagsArraySchema = z
  */
 export const assistantLeadUpsertSchema = z
   .object({
-    waPhone: waPhoneSchema,
+    // Al menos uno: los clientes sin número llegan solo con waUserId.
+    waPhone: waPhoneSchema.optional(),
+    waUserId: waUserIdSchema.optional(),
     name: z.string().trim().min(1).max(120).nullable().optional(),
     ctwaClid: z.string().trim().min(1).max(255).nullable().optional(),
     consent: z.boolean().optional(),
@@ -75,11 +88,16 @@ export const assistantLeadUpsertSchema = z
     addTags: z.array(z.string().max(200)).max(MAX_LEAD_TAGS).optional(),
     removeTags: z.array(z.string().max(200)).max(MAX_LEAD_TAGS).optional(),
   })
+  .refine((data) => Boolean(data.waPhone || data.waUserId), {
+    message: "Se requiere waPhone o waUserId",
+    path: ["waPhone"],
+  })
   .transform((data) => {
     const mergedAdd = normalizeLeadTags([...(data.tags ?? []), ...(data.addTags ?? [])])
     const mergedRemove = normalizeLeadTags(data.removeTags)
     return {
       waPhone: data.waPhone,
+      waUserId: data.waUserId,
       name: data.name ?? undefined,
       ctwaClid: data.ctwaClid ?? undefined,
       consent: data.consent ?? data.consentimiento,

@@ -120,7 +120,9 @@ export interface BotHandoffReason {
 
 export interface BotPendingHumanHandoff {
   id: string
-  waPhone: string
+  /** Null cuando el cliente llegó sin número (solo con su ID de usuario de WhatsApp). */
+  waPhone: string | null
+  waUserId: string | null
   name: string
   stage: LeadStage
   stageLabel: string
@@ -227,6 +229,7 @@ export async function getBotMetricsDashboard(
     return {
       id: row.id,
       waPhone: row.waPhone,
+      waUserId: row.waUserId,
       name: row.name ?? "Prospecto WhatsApp",
       stage: row.stage,
       stageLabel: LEAD_STAGE_LABELS[row.stage] ?? String(row.stage),

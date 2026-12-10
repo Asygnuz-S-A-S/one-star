@@ -9,6 +9,7 @@ import {
   findLeadById,
   findLeadByPhone,
   findLeadByShortCode,
+  findLeadByWaUserId,
   findPendingHandoffLeads,
   findStaleLeadsForAbandonment,
   getLeadsData,
@@ -58,6 +59,8 @@ export interface LeadDTO {
   name: string
   phone: string | null
   waPhone?: string | null
+  /** ID de usuario de WhatsApp (BSUID); es el único dato cuando el cliente llega sin número. */
+  waUserId?: string | null
   source: string
   stage: string
   preferredBrand: string | null
@@ -128,8 +131,14 @@ export function isLeadBotPausedNow(
   return Number.isFinite(until.getTime()) && until.getTime() > now.getTime()
 }
 
+/**
+ * Crea o actualiza el lead de WhatsApp por teléfono o, si el cliente llegó sin número,
+ * por su ID de usuario (BSUID). Si llega con los dos, se busca primero por teléfono y luego
+ * por ID; al lead encontrado se le completa el dato que le falte, sin quitarle el ID a otro lead.
+ */
 export async function upsertLeadByPhone(input: {
-  waPhone: string
+  waPhone?: string | null
+  waUserId?: string | null
   name?: string | null
   ctwaClid?: string | null
   consent?: boolean
@@ -140,10 +149,22 @@ export async function upsertLeadByPhone(input: {
   addTags?: string[]
   removeTags?: string[]
 }) {
-  const digits = normalizeWaPhone(input.waPhone)
-  if (digits.length < 7 || digits.length > 15) {
+  const digits = input.waPhone ? normalizeWaPhone(input.waPhone) : ""
+  if (digits && (digits.length < 7 || digits.length > 15)) {
     throw new Error("El número waPhone debe tener entre 7 y 15 dígitos.")
   }
+  const waUserId = input.waUserId?.trim() || ""
+  if (!digits && !waUserId) {
+    throw new Error("Se requiere waPhone o waUserId.")
+  }
+
+  const byPhone = digits ? await findLeadByPhone(digits) : null
+  const byUserId = waUserId ? await findLeadByWaUserId(waUserId) : null
+  const existing = byPhone ?? byUserId
+  // Datos de identidad que le faltan al lead. El ID solo se agrega si ningún otro lead lo tiene.
+  const addPhone = digits && !existing?.waPhone ? digits : undefined
+  const addUserId =
+    waUserId && !existing?.waUserId && (!byUserId || byUserId.id === existing?.id) ? waUserId : undefined
 
   const now = new Date()
   const parsedPausedUntil =
@@ -163,7 +184,6 @@ export async function upsertLeadByPhone(input: {
 
   let mergedTags: string[] | undefined
   if (tagsToAdd.length > 0 || tagsToRemove.length > 0) {
-    const existing = await findLeadByPhone(digits)
     const currentTags = Array.isArray((existing as { tags?: string[] } | null)?.tags)
       ? ((existing as { tags?: string[] }).tags ?? [])
       : []
@@ -171,7 +191,9 @@ export async function upsertLeadByPhone(input: {
   }
 
   const lead = await upsertLeadRecord({
-    waPhone: digits,
+    ...(existing ? { id: existing.id } : {}),
+    waPhone: existing ? addPhone : digits || null,
+    waUserId: existing ? addUserId : waUserId || null,
     name: input.name ? input.name.trim() : undefined,
     ctwaClid: input.ctwaClid ? input.ctwaClid.trim() : undefined,
     consentAt: input.consent === true ? now : undefined,
@@ -216,6 +238,7 @@ export async function upsertLeadByPhone(input: {
   return {
     id: lead.id,
     waPhone: lead.waPhone,
+    waUserId: lead.waUserId ?? null,
     name: lead.name,
     stage: lead.stage,
     ctwaClid: lead.ctwaClid,
@@ -371,7 +394,9 @@ export async function setLeadTags(leadId: string, rawTags: string[]) {
 
 export interface PendingHandoffDTO {
   id: string
-  waPhone: string
+  /** Null cuando el cliente llegó sin número (solo con su ID de usuario de WhatsApp). */
+  waPhone: string | null
+  waUserId: string | null
   name: string
   handoffReason: string | null
   handoffAt: string | null
@@ -385,6 +410,7 @@ export async function getPendingWhatsappHandoffs(limit = 10): Promise<PendingHan
   return rows.map((row) => ({
     id: row.id,
     waPhone: row.waPhone,
+    waUserId: row.waUserId ?? null,
     name: row.name || "Prospecto WhatsApp",
     handoffReason: row.handoffReason ?? null,
     handoffAt: row.handoffAt ? row.handoffAt.toISOString() : null,

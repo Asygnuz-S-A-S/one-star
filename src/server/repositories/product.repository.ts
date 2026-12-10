@@ -252,6 +252,85 @@ export async function findProductsByBaseSkus(baseSkus: string[]) {
   })
 }
 
+const productPhotoTargetSelect = {
+  id: true,
+  slug: true,
+  name: true,
+  isPublished: true,
+  images: { select: { id: true, url: true, position: true, color: true }, orderBy: { position: "asc" } },
+  variants: { select: { sku: true, stock: true, color: true } },
+} satisfies Prisma.ProductSelect
+
+export type ProductPhotoTarget = Prisma.ProductGetPayload<{ select: typeof productPhotoTargetSelect }>
+
+/**
+ * Productos por referencia (SKU base). Busca por slug, que en el catálogo importado y
+ * sincronizado es el SKU base, y por SKU de variante (`REF` o `REF_talla`).
+ */
+export async function findProductsForPhotosByReferences(references: string[]): Promise<ProductPhotoTarget[]> {
+  if (references.length === 0) return []
+  const slugs = [...new Set(references.flatMap((r) => [r, r.toLowerCase(), r.toUpperCase()]))]
+  return prisma.product.findMany({
+    where: {
+      OR: [
+        { slug: { in: slugs } },
+        { variants: { some: { sku: { in: references, mode: "insensitive" } } } },
+        ...references.map((r) => ({
+          variants: { some: { sku: { startsWith: `${r}_`, mode: "insensitive" as const } } },
+        })),
+      ],
+    },
+    select: productPhotoTargetSelect,
+  })
+}
+
+/**
+ * Agrega fotos al final de la galería (nunca borra ni reordena las existentes) y, si se pide,
+ * publica el producto. Todo en una transacción.
+ */
+export async function appendProductImagesRecord(
+  productId: string,
+  images: Array<{ url: string; alt: string; position: number; color: string | null }>,
+  publish: boolean
+) {
+  return prisma.$transaction(async (tx) => {
+    if (images.length > 0) {
+      await tx.productImage.createMany({
+        data: images.map((image) => ({ ...image, productId })),
+      })
+    }
+    if (publish) {
+      await tx.product.update({ where: { id: productId }, data: { isPublished: true } })
+    }
+  })
+}
+
+/** Deja la galería en el orden dado: la posición de cada foto es su índice en la lista. */
+export async function reorderProductImagesRecord(productId: string, orderedImageIds: string[]) {
+  return prisma.$transaction(
+    orderedImageIds.map((imageId, position) =>
+      prisma.productImage.updateMany({ where: { id: imageId, productId }, data: { position } })
+    )
+  )
+}
+
+/**
+ * Quita fotos de la galería del producto (el archivo sigue en la biblioteca) y vuelve a
+ * numerar las que quedan 0..n-1, en una transacción.
+ */
+export async function removeProductImagesRecord(
+  productId: string,
+  removeImageIds: string[],
+  remainingOrderedIds: string[]
+) {
+  return prisma.$transaction([
+    prisma.productImage.deleteMany({ where: { productId, id: { in: removeImageIds } } }),
+    ...remainingOrderedIds.map((imageId, position) =>
+      prisma.productImage.updateMany({ where: { id: imageId, productId }, data: { position } })
+    ),
+  ])
+}
+
 export async function findProductsByIdsForImport(ids: string[]) {
   if (ids.length === 0) return []
   return prisma.product.findMany({
