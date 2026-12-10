@@ -28,6 +28,7 @@ vi.mock("@/server/services/landing-section.service")
 vi.mock("@/server/services/media-asset.service")
 vi.mock("@/server/services/store-inventory.service")
 vi.mock("@/server/services/brand-discount.service")
+vi.mock("@/server/services/product-photos.service")
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("@/server/storage/storage.container")
 vi.mock("@/server/validators/landing-section.validator", async () => {
@@ -48,6 +49,12 @@ import { getStoreLocations } from "@/server/services/store.service"
 import { getStorageAdapter } from "@/server/storage/storage.container"
 import { setPhysicalStoreStock } from "@/server/services/store-inventory.service"
 import { setBrandDiscount } from "@/server/services/brand-discount.service"
+import {
+  addProductPhotosByReference,
+  lookupProductsByReference,
+  removeProductPhotosByReference,
+  reorderProductPhotosByReference,
+} from "@/server/services/product-photos.service"
 import { requireAdmin } from "@/server/auth/require-admin"
 
 const byName = (name: string) => {
@@ -221,6 +228,79 @@ describe("herramientas MCP (solo Super Admin, sin edición de productos/stock)",
     expect(requireAdmin).toHaveBeenCalledWith("superadmin")
     expect(setPhysicalStoreStock).toHaveBeenCalledWith({ cantidad: 3 })
     await expect(byName("fijar_stock_tiendas")({ cantidad: -2 })).rejects.toThrow()
+  })
+
+  it("agregar_fotos_producto exige Super Admin, sale en vivo y solo acepta fotos de la biblioteca", async () => {
+    const def = MCP_TOOLS.find((t) => t.name === "agregar_fotos_producto")
+    expect(def).toMatchObject({ area: "superadmin", readOnly: false, live: true })
+    expect(def?.description).toMatch(/Nunca borra fotos/)
+    vi.mocked(addProductPhotosByReference).mockResolvedValue({
+      referencia: "VN000D3HY28", id: "p1", nombre: "Vans", slug: "VN000D3HY28",
+      fotosAgregadas: 2, fotosRepetidas: 0, totalFotos: 2, stockWeb: 14, publicado: true, color: "NEGRO", estado: "Publicado.",
+    })
+    const foto = "https://res.cloudinary.com/x/image/upload/v1/a.png"
+
+    await expect(byName("agregar_fotos_producto")({ referencia: "VN000D3HY28", fotos: [foto] })).resolves.toMatchObject({
+      success: true, publicado: true,
+    })
+    expect(requireAdmin).toHaveBeenCalledWith("superadmin")
+    expect(addProductPhotosByReference).toHaveBeenCalledWith({ referencia: "VN000D3HY28", fotos: [foto], publicar: true })
+    await expect(byName("agregar_fotos_producto")({ referencia: "VN000D3HY28", fotos: ["https://evil.com/a.png"] })).rejects.toThrow()
+    await expect(byName("agregar_fotos_producto")({ referencia: "VN000D3HY28", fotos: [] })).rejects.toThrow()
+  })
+
+  it("ordenar_fotos_producto exige Super Admin, sale en vivo y valida las URLs", async () => {
+    const def = MCP_TOOLS.find((t) => t.name === "ordenar_fotos_producto")
+    expect(def).toMatchObject({ area: "superadmin", readOnly: false, live: true })
+    expect(def?.description).toMatch(/foto principal/)
+    const foto = "https://res.cloudinary.com/x/image/upload/v1/a.png"
+    vi.mocked(reorderProductPhotosByReference).mockResolvedValue({ referencia: "VN000D3HY28", slug: "VN000D3HY28", fotos: [foto] })
+
+    await expect(byName("ordenar_fotos_producto")({ referencia: "VN000D3HY28", fotos: [foto] })).resolves.toEqual({
+      success: true, referencia: "VN000D3HY28", slug: "VN000D3HY28", fotos: [foto],
+    })
+    expect(requireAdmin).toHaveBeenCalledWith("superadmin")
+    expect(reorderProductPhotosByReference).toHaveBeenCalledWith({ referencia: "VN000D3HY28", fotos: [foto] })
+    await expect(byName("ordenar_fotos_producto")({ referencia: "VN000D3HY28", fotos: [] })).rejects.toThrow()
+    await expect(byName("ordenar_fotos_producto")({ referencia: "VN000D3HY28", fotos: ["http://x.com/a.png"] })).rejects.toThrow()
+    await expect(byName("ordenar_fotos_producto")({ referencia: "VN 000", fotos: [foto] })).rejects.toThrow()
+  })
+
+  it("quitar_fotos_producto exige Super Admin, sale en vivo y valida las URLs", async () => {
+    const def = MCP_TOOLS.find((t) => t.name === "quitar_fotos_producto")
+    expect(def).toMatchObject({ area: "superadmin", readOnly: false, live: true })
+    expect(def?.description).toMatch(/sigue en la biblioteca/)
+    const foto = "https://otra-tienda.com/fotos/a.jpg"
+    vi.mocked(removeProductPhotosByReference).mockResolvedValue({
+      referencia: "VN000D3HY28", slug: "VN000D3HY28", quitadas: 1, fotos: [],
+    })
+
+    await expect(byName("quitar_fotos_producto")({ referencia: "VN000D3HY28", fotos: [foto] })).resolves.toMatchObject({
+      success: true, quitadas: 1,
+    })
+    expect(requireAdmin).toHaveBeenCalledWith("superadmin")
+    expect(removeProductPhotosByReference).toHaveBeenCalledWith({ referencia: "VN000D3HY28", fotos: [foto] })
+    await expect(byName("quitar_fotos_producto")({ referencia: "VN000D3HY28", fotos: ["no-es-url"] })).rejects.toThrow()
+    await expect(
+      byName("quitar_fotos_producto")({ referencia: "VN000D3HY28", fotos: Array.from({ length: 31 }, () => foto) })
+    ).rejects.toThrow()
+  })
+
+  it("agregar_fotos_producto acepta un color opcional", async () => {
+    vi.mocked(addProductPhotosByReference).mockResolvedValue({
+      referencia: "X1", id: "p1", nombre: "X", slug: "X1",
+      fotosAgregadas: 1, fotosRepetidas: 0, totalFotos: 1, stockWeb: 1, publicado: true, color: "Beige", estado: "Publicado.",
+    })
+    const foto = "https://res.cloudinary.com/x/image/upload/v1/a.png"
+    await byName("agregar_fotos_producto")({ referencia: "X1", fotos: [foto], color: " Beige " })
+    expect(addProductPhotosByReference).toHaveBeenCalledWith({ referencia: "X1", fotos: [foto], publicar: true, color: "Beige" })
+  })
+
+  it("buscar_por_referencia es de solo lectura", async () => {
+    const def = MCP_TOOLS.find((t) => t.name === "buscar_por_referencia")
+    expect(def).toMatchObject({ area: "superadmin", readOnly: true, live: false })
+    vi.mocked(lookupProductsByReference).mockResolvedValue([{ referencia: "X1", encontrado: false }])
+    await expect(byName("buscar_por_referencia")({ referencias: ["X1"] })).resolves.toEqual([{ referencia: "X1", encontrado: false }])
   })
 
   it("fijar_descuento_marca exige Super Admin y valida el porcentaje", async () => {
