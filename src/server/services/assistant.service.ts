@@ -18,6 +18,17 @@ import {
 } from "../validators/assistant.validator"
 import { getShippingTrackingAdapter } from "../shipping/tracking"
 import type { TrackingEvent } from "../shipping/tracking"
+import { buildWhatsAppImageUrl } from "@/lib/seo/product-seo"
+
+/** Otro color publicado y con stock del mismo modelo (misma familia de color). */
+export interface AssistantOtherColorDTO {
+  color: string
+  name: string
+  sizesAvailable: string[]
+  url: string
+  imageUrl: string
+  whatsappImageUrl: string
+}
 
 export interface AssistantProductDTO {
   name: string
@@ -33,6 +44,13 @@ export interface AssistantProductDTO {
   inStock: boolean
   url: string
   imageUrl: string
+  /** Foto lista para enviarla como imagen de WhatsApp (nítida, sin el recorte de la vista previa). */
+  whatsappImageUrl: string
+  /**
+   * Los otros colores del mismo modelo que se pueden ofrecer. Si el cliente pidió talla,
+   * solo los colores que tienen esa talla disponible.
+   */
+  otherColors: AssistantOtherColorDTO[]
 }
 
 export interface AssistantProductsResponse {
@@ -58,6 +76,62 @@ export interface AssistantStockResponse {
   currency: string
   url: string
   sizesAvailable?: string[]
+  whatsappImageUrl?: string
+  /** Otros colores del mismo modelo con la talla pedida disponible (solo si hay alguno). */
+  otherColors?: AssistantOtherColorDTO[]
+}
+
+/** Lo mínimo de un producto de la familia de color para ofrecerlo como otro color. */
+interface ColorSiblingLike {
+  id: string
+  slug: string
+  name: string
+  isPublished?: boolean | null
+  availableOnline?: boolean | null
+  variants: { size: string; color: string | null; stock: number | null }[]
+  images: { url: string }[]
+}
+
+function productUrl(baseUrl: string, slug: string): string {
+  return `${baseUrl.replace(/\/$/, "")}/productos/${slug}`
+}
+
+function sameSize(a: string, b: string): boolean {
+  const norm = (s: string) => s.trim().replace(",", ".").toLowerCase()
+  return norm(a) === norm(b)
+}
+
+function whatsappImage(url: string | undefined): string {
+  return url ? buildWhatsAppImageUrl(url) : ""
+}
+
+/**
+ * Convierte los productos de la misma familia de color en colores para ofrecer:
+ * publicados, vendibles en línea y con stock (en la talla pedida, si la hay).
+ */
+function mapOtherColors(
+  siblings: ColorSiblingLike[],
+  selfId: string,
+  baseUrl: string,
+  size?: string
+): AssistantOtherColorDTO[] {
+  const result: AssistantOtherColorDTO[] = []
+  for (const sibling of siblings) {
+    if (sibling.id === selfId || sibling.isPublished === false || sibling.availableOnline === false) continue
+    const inStock = sibling.variants.filter((v) => (v.stock ?? 0) > 0)
+    if (inStock.length === 0) continue
+    if (size && !inStock.some((v) => sameSize(v.size, size))) continue
+    const imageUrl = sibling.images[0]?.url || ""
+    result.push({
+      color: inStock[0].color || "",
+      name: sibling.name,
+      sizesAvailable: Array.from(new Set(inStock.map((v) => v.size))),
+      url: productUrl(baseUrl, sibling.slug),
+      imageUrl,
+      whatsappImageUrl: whatsappImage(imageUrl),
+    })
+  }
+  return result
 }
 
 export interface AssistantOrderDTO {
@@ -162,8 +236,10 @@ export async function searchAssistantProducts(
       currency: "COP",
       sizesAvailable: sizes,
       inStock: true,
-      url: `${baseUrl.replace(/\/$/, "")}/productos/${prod.slug}`,
+      url: productUrl(baseUrl, prod.slug),
       imageUrl: prod.images[0]?.url || "",
+      whatsappImageUrl: whatsappImage(prod.images[0]?.url),
+      otherColors: mapOtherColors(prod.colorSiblings ?? [], prod.id, baseUrl, query.size),
     }
   })
 
@@ -203,7 +279,14 @@ export async function checkAssistantStock(
     ? Number(product.salePrice)
     : Number(product.basePrice)
 
-  const url = `${baseUrl.replace(/\/$/, "")}/productos/${product.slug}`
+  const url = productUrl(baseUrl, product.slug)
+
+  // Fotos y otros colores solo se agregan si existen, para no cambiar la respuesta de siempre.
+  const extras: Pick<AssistantStockResponse, "whatsappImageUrl" | "otherColors"> = {}
+  const mainImage = product.images?.[0]?.url
+  if (mainImage) extras.whatsappImageUrl = buildWhatsAppImageUrl(mainImage)
+  const otherColors = mapOtherColors(product.colorFamily?.products ?? [], product.id, baseUrl, query.size)
+  if (otherColors.length > 0) extras.otherColors = otherColors
 
   if (!matchingVariant) {
     return {
@@ -215,6 +298,7 @@ export async function checkAssistantStock(
       currency: "COP",
       url,
       sizesAvailable,
+      ...extras,
     }
   }
 
@@ -230,6 +314,7 @@ export async function checkAssistantStock(
     price,
     currency: "COP",
     url,
+    ...extras,
   }
 
   if (!available) {

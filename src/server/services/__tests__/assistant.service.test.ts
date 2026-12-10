@@ -94,10 +94,56 @@ describe("assistant.service", () => {
       expect(p.inStock).toBe(true)
       expect(p.url).toBe("https://onestar.com.co/productos/tenis-vans-asher-verde")
       expect(p.imageUrl).toBe("https://img.test/1.jpg")
+      expect(p.whatsappImageUrl).toBe("https://img.test/1.jpg") // No es de Cloudinary: se deja igual
+      expect(p.otherColors).toEqual([])
 
       // Asegurar que no se filtran cantidades exactas de stock
       expect(p).not.toHaveProperty("stock")
       expect(p).not.toHaveProperty("variants")
+    })
+
+    it("ofrece los otros colores del mismo modelo y, con talla, solo los que la tienen", async () => {
+      const cld = (id: string) => `https://res.cloudinary.com/demo/image/upload/v1/one-star/productos/${id}.jpg`
+      const sibling = (id: string, slug: string, color: string, sizes: Array<[string, number]>) => ({
+        id, slug, name: `Tenis Vans Asher ${color}`, brandId: "b-1", brandName: "Vans", brand: "Vans",
+        basePrice: 249900, isOnSale: false, salePrice: null,
+        images: [{ id: `img-${id}`, url: cld(id), alt: "", position: 0, color }],
+        variants: sizes.map(([size, stock], i) => ({
+          id: `${id}-${i}`, sku: `${slug}_${size}`, size, color, stock, inventory: [], sizeUS: null, sizeCM: null, sizeEUR: null,
+        })),
+      })
+      const beige = {
+        id: "p-beige", slug: "vans-asher-beige", name: "Tenis Vans Asher Beige", brandName: "Vans", brand: "Vans",
+        basePrice: 249900, isOnSale: false, salePrice: null, gender: "UNISEX",
+        category: { id: "c", name: "Lifestyle", slug: "lifestyle" },
+        images: [{ id: "i", url: cld("beige"), alt: "", position: 0, color: "Beige" }],
+        variants: [{ id: "v", sku: "B_8", size: "8", color: "Beige", stock: 2 }],
+        colorSiblings: [
+          sibling("p-verde", "vans-asher-verde", "Verde", [["8", 1], ["9", 3]]),
+          sibling("p-negro", "vans-asher-negro", "Negro", [["9", 2], ["8", 0]]),
+        ],
+      } as unknown as productService.ProductDTO
+      vi.spyOn(productService, "getProducts").mockResolvedValue({ products: [beige], total: 1 })
+
+      const sinTalla = await searchAssistantProducts({ q: "vans asher", limit: 5 }, "https://onestar.com.co/")
+      const p = sinTalla.products[0]
+      expect(p.whatsappImageUrl).toBe(
+        "https://res.cloudinary.com/demo/image/upload/c_limit,w_1200,h_1200/q_auto:best,f_jpg/v1/one-star/productos/beige.jpg"
+      )
+      expect(p.otherColors.map((c) => c.color)).toEqual(["Verde", "Negro"])
+      expect(p.otherColors[0]).toEqual({
+        color: "Verde",
+        name: "Tenis Vans Asher Verde",
+        sizesAvailable: ["8", "9"],
+        url: "https://onestar.com.co/productos/vans-asher-verde",
+        imageUrl: cld("p-verde"),
+        whatsappImageUrl:
+          "https://res.cloudinary.com/demo/image/upload/c_limit,w_1200,h_1200/q_auto:best,f_jpg/v1/one-star/productos/p-verde.jpg",
+      })
+      expect(p.otherColors[1].sizesAvailable).toEqual(["9"]) // la talla 8 sin stock no se ofrece
+
+      const talla8 = await searchAssistantProducts({ q: "vans asher", size: "8", limit: 5 }, "https://onestar.com.co")
+      expect(talla8.products[0].otherColors.map((c) => c.color)).toEqual(["Verde"])
     })
 
     it("si la búsqueda exacta no encuentra nada, repite con menos palabras y lo avisa", async () => {
@@ -263,6 +309,49 @@ describe("assistant.service", () => {
       expect(result?.available).toBe(false)
       expect(result?.lowStock).toBe(false)
       expect(result?.sizesAvailable).toEqual(["8", "8.5"])
+    })
+
+    it("sin la talla en este color, ofrece los otros colores que sí la tienen y la foto para WhatsApp", async () => {
+      const withFamily = {
+        ...mockDbProduct,
+        images: [{ url: "https://res.cloudinary.com/demo/image/upload/v1/one-star/productos/negro.jpg" }],
+        colorFamily: {
+          products: [
+            mockDbProduct,
+            {
+              id: "prod-2", slug: "vans-knu-skool-verde", name: "Tenis Vans Knu Skool Verde", isPublished: true, availableOnline: true,
+              images: [], variants: [{ size: "9", color: "Verde", stock: 1 }, { size: "10", color: "Verde", stock: 2 }],
+            },
+            {
+              id: "prod-3", slug: "vans-knu-skool-beige", name: "Tenis Vans Knu Skool Beige", isPublished: false, availableOnline: true,
+              images: [], variants: [{ size: "9", color: "Beige", stock: 4 }],
+            },
+            {
+              id: "prod-4", slug: "vans-knu-skool-azul", name: "Tenis Vans Knu Skool Azul", isPublished: true, availableOnline: true,
+              images: [], variants: [{ size: "8", color: "Azul", stock: 3 }],
+            },
+          ],
+        },
+      }
+      vi.spyOn(assistantRepo, "findProductForStockCheck").mockResolvedValueOnce(withFamily as never)
+
+      const result = await checkAssistantStock({ product: "vans-knu-skool", size: "9" }, "https://onestar.com.co")
+
+      expect(result?.available).toBe(false)
+      expect(result?.whatsappImageUrl).toBe(
+        "https://res.cloudinary.com/demo/image/upload/c_limit,w_1200,h_1200/q_auto:best,f_jpg/v1/one-star/productos/negro.jpg"
+      )
+      // Sin publicar (beige) ni sin la talla 9 (azul) no se ofrecen
+      expect(result?.otherColors).toEqual([
+        {
+          color: "Verde",
+          name: "Tenis Vans Knu Skool Verde",
+          sizesAvailable: ["9", "10"],
+          url: "https://onestar.com.co/productos/vans-knu-skool-verde",
+          imageUrl: "",
+          whatsappImageUrl: "",
+        },
+      ])
     })
 
     it("retorna null si el producto no existe", async () => {
