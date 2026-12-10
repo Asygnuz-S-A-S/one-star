@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 vi.mock("server-only", () => ({}))
 
@@ -7,6 +7,7 @@ const repoMocks = vi.hoisted(() => ({
   findLeadById: vi.fn(),
   findLeadByPhone: vi.fn(),
   findLeadByShortCode: vi.fn(),
+  findLeadByWaUserId: vi.fn(),
   upsertLeadRecord: vi.fn(),
   updateLeadBotPausedRecord: vi.fn(),
   updateLeadStageRecord: vi.fn(),
@@ -62,6 +63,65 @@ describe("lead.service", () => {
 
     it("rechaza teléfonos con menos de 7 dígitos en upsertLeadByPhone", async () => {
       await expect(upsertLeadByPhone({ waPhone: "123" })).rejects.toThrow(/7 y 15 dígitos/)
+    })
+  })
+
+  describe("upsertLeadByPhone con clientes sin número (ID de usuario de WhatsApp)", () => {
+    const leadBase = { name: null, stage: "NUEVO", ctwaClid: null, consentAt: null, optedOut: false, tags: [] }
+
+    afterEach(() => {
+      // clearAllMocks no borra las respuestas configuradas: que no se filtren a otras pruebas.
+      repoMocks.findLeadByPhone.mockReset()
+      repoMocks.findLeadByWaUserId.mockReset()
+      repoMocks.upsertLeadRecord.mockReset()
+    })
+
+    it("crea el lead solo con waUserId cuando el cliente llega sin teléfono", async () => {
+      repoMocks.findLeadByWaUserId.mockResolvedValue(null)
+      repoMocks.upsertLeadRecord.mockResolvedValue({ ...leadBase, id: "lead_u", waPhone: null, waUserId: "CO.1234567890123456" })
+
+      const lead = await upsertLeadByPhone({ waUserId: "CO.1234567890123456", botPausedUntil: "2026-12-10T05:00:00.000Z" })
+
+      expect(repoMocks.findLeadByPhone).not.toHaveBeenCalled()
+      const call = repoMocks.upsertLeadRecord.mock.calls[0][0]
+      expect(call).toMatchObject({ waPhone: null, waUserId: "CO.1234567890123456" })
+      expect(call.id).toBeUndefined()
+      expect(lead.waPhone).toBeNull()
+      expect(lead.waUserId).toBe("CO.1234567890123456")
+    })
+
+    it("le agrega el waUserId al lead que ya existía por teléfono", async () => {
+      repoMocks.findLeadByPhone.mockResolvedValue({ ...leadBase, id: "lead_t", waPhone: "573001234567", waUserId: null })
+      repoMocks.findLeadByWaUserId.mockResolvedValue(null)
+      repoMocks.upsertLeadRecord.mockResolvedValue({ ...leadBase, id: "lead_t", waPhone: "573001234567", waUserId: "CO.AAAA1111" })
+
+      await upsertLeadByPhone({ waPhone: "573001234567", waUserId: "CO.AAAA1111" })
+
+      expect(repoMocks.upsertLeadRecord.mock.calls[0][0]).toMatchObject({ id: "lead_t", waPhone: undefined, waUserId: "CO.AAAA1111" })
+    })
+
+    it("le agrega el teléfono al lead que había llegado sin número", async () => {
+      repoMocks.findLeadByPhone.mockResolvedValue(null)
+      repoMocks.findLeadByWaUserId.mockResolvedValue({ ...leadBase, id: "lead_u", waPhone: null, waUserId: "CO.AAAA1111" })
+      repoMocks.upsertLeadRecord.mockResolvedValue({ ...leadBase, id: "lead_u", waPhone: "573001234567", waUserId: "CO.AAAA1111" })
+
+      await upsertLeadByPhone({ waPhone: "+57 300 123 4567", waUserId: "CO.AAAA1111" })
+
+      expect(repoMocks.upsertLeadRecord.mock.calls[0][0]).toMatchObject({ id: "lead_u", waPhone: "573001234567", waUserId: undefined })
+    })
+
+    it("no le quita el waUserId a otro lead", async () => {
+      repoMocks.findLeadByPhone.mockResolvedValue({ ...leadBase, id: "lead_t", waPhone: "573001234567", waUserId: null })
+      repoMocks.findLeadByWaUserId.mockResolvedValue({ ...leadBase, id: "lead_otro", waPhone: null, waUserId: "CO.AAAA1111" })
+      repoMocks.upsertLeadRecord.mockResolvedValue({ ...leadBase, id: "lead_t", waPhone: "573001234567", waUserId: null })
+
+      await upsertLeadByPhone({ waPhone: "573001234567", waUserId: "CO.AAAA1111" })
+
+      expect(repoMocks.upsertLeadRecord.mock.calls[0][0]).toMatchObject({ id: "lead_t", waUserId: undefined })
+    })
+
+    it("exige teléfono o waUserId", async () => {
+      await expect(upsertLeadByPhone({ name: "Sin datos" })).rejects.toThrow(/waPhone o waUserId/)
     })
   })
 

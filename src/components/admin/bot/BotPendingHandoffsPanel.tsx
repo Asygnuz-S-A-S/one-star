@@ -85,7 +85,7 @@ export default function BotPendingHandoffsPanel({
 
       <ul className="divide-y divide-black/5 dark:divide-white/10">
         {pendingHandoffs.map((item) => {
-          const cleanPhone = item.waPhone.replace(/\D/g, "")
+          const cleanPhone = (item.waPhone ?? "").replace(/\D/g, "")
           return (
             <li
               key={item.id}
@@ -97,7 +97,7 @@ export default function BotPendingHandoffsPanel({
                     {item.name}
                   </span>
                   <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
-                    +{item.waPhone}
+                    {cleanPhone ? `+${cleanPhone}` : "Sin número (usuario de WhatsApp)"}
                   </span>
                   <span className="inline-flex items-center rounded-full bg-[#E31C23]/10 px-2 py-0.5 font-barlow text-xs font-bold text-[#E31C23] dark:bg-[#E31C23]/20 dark:text-red-300">
                     Esperando {item.waitingLabel}
@@ -139,7 +139,7 @@ export default function BotPendingHandoffsPanel({
                   </a>
                 )}
                 <Link
-                  href={`/admin/leads?needsHuman=true&q=${encodeURIComponent(item.waPhone)}`}
+                  href={`/admin/leads?needsHuman=true&q=${encodeURIComponent(item.waPhone ?? item.waUserId ?? item.name)}`}
                   className="inline-flex min-h-9 items-center rounded-lg border border-black/10 bg-white px-3 py-1.5 font-montserrat text-xs font-semibold text-[#1C1C1C] transition-colors hover:bg-black/5 dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:bg-white/10"
                 >
                   Ver ficha

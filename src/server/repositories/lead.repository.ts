@@ -70,6 +70,14 @@ export async function findLeadByPhone(waPhone: string) {
   return null
 }
 
+export async function findLeadByWaUserId(waUserId: string) {
+  const trimmed = waUserId.trim()
+  if (!trimmed) return null
+  return prisma.lead.findUnique({
+    where: { waUserId: trimmed },
+  })
+}
+
 export async function findLeadByShortCode(shortCode: string) {
   const trimmed = shortCode.trim()
   if (!trimmed) return null
@@ -79,7 +87,10 @@ export async function findLeadByShortCode(shortCode: string) {
 }
 
 export async function upsertLeadRecord(data: {
-  waPhone: string
+  /** Lead ya encontrado (por teléfono o por waUserId): se actualiza por id. */
+  id?: string
+  waPhone?: string | null
+  waUserId?: string | null
   name?: string | null
   ctwaClid?: string | null
   consentAt?: Date | null
@@ -118,11 +129,32 @@ export async function upsertLeadRecord(data: {
       : {}),
     ...(data.tags !== undefined ? { tags: data.tags } : {}),
   }
+  // Identidad que le faltaba al lead (el servicio decide cuándo es seguro agregarla).
+  const identity = {
+    ...(data.waPhone ? { waPhone: data.waPhone } : {}),
+    ...(data.waUserId ? { waUserId: data.waUserId } : {}),
+  }
+
+  if (data.id) {
+    return prisma.lead.update({
+      where: { id: data.id },
+      data: { ...updateData, ...identity },
+    })
+  }
+
+  const where: Prisma.LeadWhereUniqueInput = data.waPhone
+    ? { waPhone: data.waPhone }
+    : data.waUserId
+      ? { waUserId: data.waUserId }
+      : (() => {
+          throw new Error("Se requiere waPhone o waUserId para guardar el lead.")
+        })()
 
   return prisma.lead.upsert({
-    where: { waPhone: data.waPhone },
+    where,
     create: {
-      waPhone: data.waPhone,
+      waPhone: data.waPhone ?? null,
+      waUserId: data.waUserId ?? null,
       name: data.name ?? null,
       source: data.source ?? "WHATSAPP",
       stage: "NUEVO",
@@ -197,6 +229,7 @@ export async function findPendingHandoffLeads(limit = 10) {
     select: {
       id: true,
       waPhone: true,
+      waUserId: true,
       name: true,
       handoffReason: true,
       handoffAt: true,
@@ -368,6 +401,7 @@ export async function getLeadsData(params: LeadFilterParams) {
             ? {
                 OR: [
                   { waPhone: { contains: q, mode: "insensitive" } },
+                  { waUserId: { contains: q, mode: "insensitive" } },
                   { name: { contains: q, mode: "insensitive" } },
                   { utmCampaign: { contains: q, mode: "insensitive" } },
                 ],
@@ -503,6 +537,7 @@ export async function getLeadsData(params: LeadFilterParams) {
       name: wl.name || "Prospecto WhatsApp",
       phone: wl.waPhone,
       waPhone: wl.waPhone,
+      waUserId: wl.waUserId ?? null,
       source: "WhatsApp",
       stage: String(wl.stage),
       preferredBrand: null as string | null,

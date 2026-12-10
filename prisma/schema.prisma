@@ -576,7 +576,10 @@ enum LeadStage {
 
 model Lead {
   id                String      @id @default(cuid())
-  waPhone           String      @unique
+  /// Teléfono en dígitos. Null cuando WhatsApp manda al cliente solo con su ID de usuario (sin número).
+  waPhone           String?     @unique
+  /// ID de usuario de WhatsApp con alcance de negocio (BSUID, p. ej. "CO.123…"). Llega con o sin teléfono.
+  waUserId          String?     @unique
   name              String?
   source            String      @default("WHATSAPP")
   stage             LeadStage   @default(NUEVO)

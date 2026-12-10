@@ -288,7 +288,9 @@ export async function findHandoffReasons(days: number, limit = 15): Promise<Hand
 
 export interface PendingHumanHandoffRow {
   id: string
-  waPhone: string
+  /** Null cuando el cliente llegó sin número (solo con su ID de usuario de WhatsApp). */
+  waPhone: string | null
+  waUserId: string | null
   name: string | null
   stage: LeadStage
   handoffReason: string | null
@@ -306,7 +308,8 @@ export async function findPendingHumanHandoffs(limit = 50): Promise<PendingHuman
   const rows = await prisma.$queryRaw<
     {
       id: string
-      wa_phone: string
+      wa_phone: string | null
+      wa_user_id: string | null
       name: string | null
       stage: LeadStage
       handoff_reason: string | null
@@ -319,6 +322,7 @@ export async function findPendingHumanHandoffs(limit = 50): Promise<PendingHuman
     SELECT
       l."id",
       l."waPhone" AS wa_phone,
+      l."waUserId" AS wa_user_id,
       NULLIF(trim(l."name"), '') AS name,
       l."stage"::text AS stage,
       NULLIF(trim(l."handoffReason"), '') AS handoff_reason,
@@ -342,6 +346,7 @@ export async function findPendingHumanHandoffs(limit = 50): Promise<PendingHuman
   return rows.map((row) => ({
     id: row.id,
     waPhone: row.wa_phone,
+    waUserId: row.wa_user_id,
     name: row.name,
     stage: row.stage,
     handoffReason: row.handoff_reason,
