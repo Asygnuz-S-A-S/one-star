@@ -252,6 +252,59 @@ export async function findProductsByBaseSkus(baseSkus: string[]) {
   })
 }
 
+const productPhotoTargetSelect = {
+  id: true,
+  slug: true,
+  name: true,
+  isPublished: true,
+  images: { select: { url: true, position: true } },
+  variants: { select: { sku: true, stock: true } },
+} satisfies Prisma.ProductSelect
+
+export type ProductPhotoTarget = Prisma.ProductGetPayload<{ select: typeof productPhotoTargetSelect }>
+
+/**
+ * Productos por referencia (SKU base). Busca por slug, que en el catálogo importado y
+ * sincronizado es el SKU base, y por SKU de variante (`REF` o `REF_talla`).
+ */
+export async function findProductsForPhotosByReferences(references: string[]): Promise<ProductPhotoTarget[]> {
+  if (references.length === 0) return []
+  const slugs = [...new Set(references.flatMap((r) => [r, r.toLowerCase(), r.toUpperCase()]))]
+  return prisma.product.findMany({
+    where: {
+      OR: [
+        { slug: { in: slugs } },
+        { variants: { some: { sku: { in: references, mode: "insensitive" } } } },
+        ...references.map((r) => ({
+          variants: { some: { sku: { startsWith: `${r}_`, mode: "insensitive" as const } } },
+        })),
+      ],
+    },
+    select: productPhotoTargetSelect,
+  })
+}
+
+/**
+ * Agrega fotos al final de la galería (nunca borra ni reordena las existentes) y, si se pide,
+ * publica el producto. Todo en una transacción.
+ */
+export async function appendProductImagesRecord(
+  productId: string,
+  images: Array<{ url: string; alt: string; position: number }>,
+  publish: boolean
+) {
+  return prisma.$transaction(async (tx) => {
+    if (images.length > 0) {
+      await tx.productImage.createMany({
+        data: images.map((image) => ({ ...image, productId, color: null })),
+      })
+    }
+    if (publish) {
+      await tx.product.update({ where: { id: productId }, data: { isPublished: true } })
+    }
+  })
+}
+
 export async function findProductsByIdsForImport(ids: string[]) {
   if (ids.length === 0) return []
   return prisma.product.findMany({

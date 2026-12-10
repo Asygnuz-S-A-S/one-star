@@ -40,6 +40,8 @@ import { setPhysicalStoreStock } from "@/server/services/store-inventory.service
 import { SetStoreStockInputSchema } from "@/server/validators/store-inventory.validator"
 import { setBrandDiscount } from "@/server/services/brand-discount.service"
 import { SetBrandDiscountInputSchema } from "@/server/validators/brand-discount.validator"
+import { addProductPhotosByReference, lookupProductsByReference } from "@/server/services/product-photos.service"
+import { AddProductPhotosInputSchema, LookupProductReferencesInputSchema } from "@/server/validators/product-photos.validator"
 import { revalidatePath } from "next/cache"
 import { getStoreSettings, type StoreSettingsDTO } from "@/server/services/store-settings.service"
 import { getSiteContentForAdmin, getStorefrontSettings } from "@/server/services/site-content.service"
@@ -54,7 +56,9 @@ import { LandingSectionTypeSchema } from "@/server/validators/landing-section.va
 /**
  * Herramientas del conector MCP (exclusivo para Super Admin).
  * LISTA BLANCA:
- * - Productos y stock son SOLO LECTURA (no modifica productos, precios ni inventario).
+ * - Productos y stock son SOLO LECTURA (no modifica productos, precios ni inventario), con una
+ *   excepción acotada: agregar_fotos_producto suma fotos de la biblioteca a un producto por
+ *   referencia y lo publica si tiene stock web. Nunca borra fotos ni despublica.
  * - Nada de pedidos, clientes, leads, PQRS, newsletter, usuarios, cupones ni secretos/credenciales.
  * - Cada herramienta llama a la misma acción o servicio del admin, que vuelve a exigir requireAdmin("superadmin").
  */
@@ -351,6 +355,37 @@ export const MCP_TOOLS: McpTool[] = [
       await requireAdmin("superadmin")
       const [categorias, marcas, colores] = await Promise.all([getCategories(), getAllBrands(), getProductColorsForAdmin()])
       return { categorias, marcas, colores }
+    },
+  }),
+
+  tool({
+    name: "buscar_por_referencia",
+    description:
+      "Solo lectura: busca hasta 100 productos por referencia (SKU base, p. ej. VN000D3HY28) y dice nombre, slug (enlace /productos/<slug>), si está publicado, stock web total y cuántas fotos tiene.",
+    area: "superadmin",
+    readOnly: true,
+    live: false,
+    input: LookupProductReferencesInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      return lookupProductsByReference(args)
+    },
+  }),
+  tool({
+    name: "agregar_fotos_producto",
+    description:
+      "Agrega fotos (ya subidas a la biblioteca con subir_imagen o POST /api/mcp/upload, URLs https://res.cloudinary.com/…) al final de la galería del producto con esa referencia (SKU base). La primera queda como principal si no tenía fotos. Con publicar: true (por defecto) lo publica solo si queda con fotos y tiene stock web. Nunca borra fotos, no despublica y no toca precios, variantes ni stock. Sale en vivo: confirma con el usuario antes.",
+    area: "superadmin",
+    readOnly: false,
+    live: true,
+    input: AddProductPhotosInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      const result = await addProductPhotosByReference(args)
+      revalidatePath("/productos")
+      revalidatePath(`/productos/${result.slug}`)
+      revalidatePath("/", "layout")
+      return { success: true, ...result }
     },
   }),
 

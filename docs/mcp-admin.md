@@ -3,9 +3,11 @@
 Exclusivo para **Super Admin**. Permite pedirle a Claude cambios de contenido y operación de la tienda: banners, barra superior, secciones de Inicio y campañas (con borrador), configuración general (envíos, tiempos, WhatsApp, contacto, footer), contenido global, menú de navegación, tiendas físicas (incluido el stock para recoger en tienda), marcas, categorías, colores y subida de imágenes a Cloudinary.
 
 **Qué NO puede tocar nunca:**
-- **Productos, precios ni el stock web/general** (solo consulta productos en lectura para obtener enlaces y referencias).
-  Las únicas escrituras son `fijar_stock_tiendas` (stock de las tiendas físicas, para recoger en tienda) y
-  `fijar_descuento_marca` (descuento parejo por marca, calculado sobre el precio normal).
+- **Textos, precios, variantes ni el stock web/general de los productos** (los consulta en lectura para obtener enlaces y referencias).
+  Las únicas escrituras de catálogo son:
+  - `fijar_stock_tiendas`: stock de las tiendas físicas, para recoger en tienda.
+  - `fijar_descuento_marca`: descuento parejo por marca, calculado sobre el precio normal.
+  - `agregar_fotos_producto`: suma fotos de la biblioteca a un producto por referencia y lo publica si tiene stock web. Nunca borra fotos ni despublica.
 - **Pedidos, clientes, leads, PQRS, newsletter, usuarios, cupones ni secretos/credenciales.**
 - Tampoco borra registros: eso se hace manualmente en el admin.
 
@@ -89,6 +91,8 @@ Responde con la URL de Cloudinary (carpeta `one-star/productos`) y queda en **Ar
 | `listar_tiendas`, `guardar_tienda` | Tiendas físicas | Sí, al instante |
 | `fijar_stock_tiendas` | Inventario de tiendas físicas: `copiarStockWeb: true` (cada talla con su stock web) o `cantidad` fija | **Sí, al instante** (no toca el stock web ni el general) |
 | `fijar_descuento_marca` | Precios de oferta por marca | **Sí, al instante** (respeta los productos con un descuento mayor, salvo `respetarMayorDescuento: false`) |
+| `buscar_por_referencia` | Solo lectura: estado de hasta 100 referencias (nombre, enlace, publicado, stock web, fotos) | No |
+| `agregar_fotos_producto` | Fotos de catálogo por referencia (SKU base). Las fotos se suben antes con `POST /api/mcp/upload` o `subir_imagen`; solo acepta URLs de Cloudinary | **Sí, al instante**: publica el producto si queda con fotos y tiene stock web; nunca borra fotos ni despublica |
 
 ## 4. Seguridad
 
