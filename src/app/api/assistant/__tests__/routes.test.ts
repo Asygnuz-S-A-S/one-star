@@ -237,6 +237,7 @@ describe("Assistant API Routes", () => {
       const upsertSpy = vi.spyOn(leadService, "upsertLeadByPhone").mockResolvedValueOnce({
         id: "lead_1",
         waPhone: "573001234567",
+        waUserId: null,
         name: "Valentina",
         stage: "NUEVO",
         ctwaClid: "ctwa_1",
@@ -287,6 +288,61 @@ describe("Assistant API Routes", () => {
       })
     })
 
+    it("guarda el lead de un cliente que llega sin número, solo con su ID de usuario de WhatsApp", async () => {
+      vi.spyOn(assistantAuthService, "authenticateAssistantRequest").mockResolvedValueOnce({
+        authorized: true,
+        apiKey: "valid-key",
+      })
+      const limitSpy = vi.spyOn(assistantAuthService, "checkLeadPhoneRateLimit").mockResolvedValueOnce({
+        allowed: true,
+      })
+      const upsertSpy = vi.spyOn(leadService, "upsertLeadByPhone").mockResolvedValueOnce({
+        id: "lead_u",
+        waPhone: null,
+        waUserId: "CO.1234567890123456",
+        name: "Elk",
+        stage: "NUEVO",
+        ctwaClid: null,
+        consentAt: null,
+        optedOut: false,
+        botPaused: false,
+        botPausedAt: null,
+        botPausedUntil: null,
+        needsHuman: true,
+        handoffReason: "Pidió asesora",
+        handoffAt: "2026-12-09T20:00:00.000Z",
+        tags: [],
+      })
+      vi.spyOn(leadService, "getWhatsappBotGlobalEnabled").mockResolvedValueOnce(true)
+
+      const req = new Request("https://onestar.com.co/api/assistant/leads", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ waUserId: "CO.1234567890123456", name: "Elk", needsHuman: true, handoffReason: "Pidió asesora" }),
+      })
+
+      const res = await postLead(req)
+      expect(res.status).toBe(200)
+      expect(limitSpy).toHaveBeenCalledWith(expect.anything(), "CO.1234567890123456")
+      expect(upsertSpy).toHaveBeenCalledWith(expect.objectContaining({ waUserId: "CO.1234567890123456", needsHuman: true }))
+      const data = await res.json()
+      expect(data.lead.waUserId).toBe("CO.1234567890123456")
+    })
+
+    it("rechaza POST /api/assistant/leads sin teléfono ni ID de usuario", async () => {
+      vi.spyOn(assistantAuthService, "authenticateAssistantRequest").mockResolvedValueOnce({
+        authorized: true,
+        apiKey: "valid-key",
+      })
+      const req = new Request("https://onestar.com.co/api/assistant/leads", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Sin datos" }),
+      })
+      const res = await postLead(req)
+      expect(res.status).toBe(400)
+    })
+
     it("devuelve shouldRespond=false en POST /api/assistant/leads si el lead está pausado o el bot global está apagado", async () => {
       vi.spyOn(assistantAuthService, "authenticateAssistantRequest").mockResolvedValueOnce({
         authorized: true,
@@ -298,6 +354,7 @@ describe("Assistant API Routes", () => {
       vi.spyOn(leadService, "upsertLeadByPhone").mockResolvedValueOnce({
         id: "lead_2",
         waPhone: "573009998877",
+        waUserId: null,
         name: "Andres",
         stage: "NUEVO",
         ctwaClid: null,

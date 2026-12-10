@@ -40,6 +40,18 @@ import { setPhysicalStoreStock } from "@/server/services/store-inventory.service
 import { SetStoreStockInputSchema } from "@/server/validators/store-inventory.validator"
 import { setBrandDiscount } from "@/server/services/brand-discount.service"
 import { SetBrandDiscountInputSchema } from "@/server/validators/brand-discount.validator"
+import {
+  addProductPhotosByReference,
+  lookupProductsByReference,
+  removeProductPhotosByReference,
+  reorderProductPhotosByReference,
+} from "@/server/services/product-photos.service"
+import {
+  AddProductPhotosInputSchema,
+  LookupProductReferencesInputSchema,
+  RemoveProductPhotosInputSchema,
+  ReorderProductPhotosInputSchema,
+} from "@/server/validators/product-photos.validator"
 import { revalidatePath } from "next/cache"
 import { getStoreSettings, type StoreSettingsDTO } from "@/server/services/store-settings.service"
 import { getSiteContentForAdmin, getStorefrontSettings } from "@/server/services/site-content.service"
@@ -54,7 +66,12 @@ import { LandingSectionTypeSchema } from "@/server/validators/landing-section.va
 /**
  * Herramientas del conector MCP (exclusivo para Super Admin).
  * LISTA BLANCA:
- * - Productos y stock son SOLO LECTURA (no modifica productos, precios ni inventario).
+ * - Productos y stock son SOLO LECTURA (no modifica textos, precios, variantes ni inventario), con
+ *   una excepción acotada para la galería de fotos por referencia: agregar_fotos_producto (suma
+ *   fotos de la biblioteca con el color del producto y lo publica si tiene stock web),
+ *   ordenar_fotos_producto (cambia el orden y la principal) y quitar_fotos_producto (saca fotos
+ *   de la galería; el archivo sigue en la biblioteca). Nunca despublica y un producto publicado
+ *   nunca queda sin fotos.
  * - Nada de pedidos, clientes, leads, PQRS, newsletter, usuarios, cupones ni secretos/credenciales.
  * - Cada herramienta llama a la misma acción o servicio del admin, que vuelve a exigir requireAdmin("superadmin").
  */
@@ -351,6 +368,71 @@ export const MCP_TOOLS: McpTool[] = [
       await requireAdmin("superadmin")
       const [categorias, marcas, colores] = await Promise.all([getCategories(), getAllBrands(), getProductColorsForAdmin()])
       return { categorias, marcas, colores }
+    },
+  }),
+
+  tool({
+    name: "buscar_por_referencia",
+    description:
+      "Solo lectura: busca hasta 100 productos por referencia (SKU base, p. ej. VN000D3HY28) y dice nombre, slug (enlace /productos/<slug>), si está publicado, stock web total y cuántas fotos tiene.",
+    area: "superadmin",
+    readOnly: true,
+    live: false,
+    input: LookupProductReferencesInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      return lookupProductsByReference(args)
+    },
+  }),
+  tool({
+    name: "agregar_fotos_producto",
+    description:
+      "Agrega fotos (ya subidas a la biblioteca con subir_imagen o POST /api/mcp/upload, URLs https://res.cloudinary.com/…) al final de la galería del producto con esa referencia (SKU base). La primera queda como principal si no tenía fotos. Las fotos quedan con el color de las tallas del producto (el que tenga más tallas, o el que mandes en color). Con publicar: true (por defecto) lo publica solo si queda con fotos y tiene stock web. Nunca borra fotos, no despublica y no toca precios, variantes ni stock. Sale en vivo: confirma con el usuario antes.",
+    area: "superadmin",
+    readOnly: false,
+    live: true,
+    input: AddProductPhotosInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      const result = await addProductPhotosByReference(args)
+      revalidatePath("/productos")
+      revalidatePath(`/productos/${result.slug}`)
+      revalidatePath("/", "layout")
+      return { success: true, ...result }
+    },
+  }),
+  tool({
+    name: "ordenar_fotos_producto",
+    description:
+      "Cambia el orden de la galería del producto con esa referencia (SKU base). Manda las URLs de sus fotos (las ves con ver_producto) en el orden nuevo: quedan primero en ese orden y las que no mandes siguen después en su orden actual. Para cambiar solo la foto principal, manda únicamente esa URL. No agrega ni borra fotos. Sale en vivo: confirma con el usuario antes.",
+    area: "superadmin",
+    readOnly: false,
+    live: true,
+    input: ReorderProductPhotosInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      const result = await reorderProductPhotosByReference(args)
+      revalidatePath("/productos")
+      revalidatePath(`/productos/${result.slug}`)
+      revalidatePath("/", "layout")
+      return { success: true, ...result }
+    },
+  }),
+  tool({
+    name: "quitar_fotos_producto",
+    description:
+      "Quita fotos (por URL, las ves con ver_producto) de la galería del producto con esa referencia (SKU base); el archivo sigue en la biblioteca. Las demás conservan su orden. Si el producto está publicado debe quedar con al menos una foto. No despublica. Sale en vivo: confirma con el usuario antes.",
+    area: "superadmin",
+    readOnly: false,
+    live: true,
+    input: RemoveProductPhotosInputSchema,
+    run: async (args) => {
+      await requireAdmin("superadmin")
+      const result = await removeProductPhotosByReference(args)
+      revalidatePath("/productos")
+      revalidatePath(`/productos/${result.slug}`)
+      revalidatePath("/", "layout")
+      return { success: true, ...result }
     },
   }),
 

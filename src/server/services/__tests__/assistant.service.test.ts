@@ -100,6 +100,44 @@ describe("assistant.service", () => {
       expect(p).not.toHaveProperty("variants")
     })
 
+    it("si la búsqueda exacta no encuentra nada, repite con menos palabras y lo avisa", async () => {
+      type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+      const vacio = { products: [], total: 0 } as unknown as GetProductsResult
+      const conUno = {
+        products: [{
+          id: "p-70", slug: "converse-chuck-70-hi", name: "TENIS CONVERSE CHUCK 70 HI", brandName: "Converse", brand: "Converse",
+          basePrice: 389900, isOnSale: false, salePrice: null, gender: "UNISEX", category: { id: "c", name: "Lifestyle", slug: "lifestyle" },
+          images: [], variants: [{ id: "v", sku: "C70_8", size: "8", color: "Negro", stock: 3 }],
+        }],
+        total: 1,
+      } as unknown as GetProductsResult
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValueOnce(vacio)
+        .mockResolvedValueOnce(vacio)
+        .mockResolvedValueOnce(conUno)
+
+      const result = await searchAssistantProducts({ q: "chuck 70 negra bota", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy.mock.calls.map((c) => c[0].q)).toEqual(["chuck 70 negra bota", "chuck 70 negra", "chuck 70"])
+      expect(result.total).toBe(1)
+      expect(result.relaxedQuery).toBe("chuck 70")
+      expect(result.note).toContain("parecidas")
+    })
+
+    it("no relaja la búsqueda cuando sí hay resultados ni la deja vacía", async () => {
+      type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValue({ products: [], total: 0 } as unknown as GetProductsResult)
+
+      const result = await searchAssistantProducts({ q: "hoka", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(result.relaxedQuery).toBeUndefined()
+      expect(result.note).toBeUndefined()
+    })
+
     it("con onSale filtra solo productos en oferta", async () => {
       const spy = vi
         .spyOn(productService, "getProducts")

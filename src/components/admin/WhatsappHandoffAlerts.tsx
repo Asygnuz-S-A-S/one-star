@@ -100,7 +100,7 @@ export default function WhatsappHandoffAlerts({
                     {item.name}
                   </span>
                   <span className="font-mono text-xs text-emerald-700">
-                    +{item.waPhone}
+                    {item.waPhone ? `+${item.waPhone}` : "Sin número (usuario de WhatsApp)"}
                   </span>
                   {item.handoffAt && (
                     <span className="text-xs text-gray-400">
@@ -121,14 +121,17 @@ export default function WhatsappHandoffAlerts({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <a
-                  href={`https://wa.me/${item.waPhone.replace(/\D/g, "")}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
-                >
-                  Abrir WhatsApp
-                </a>
+                {/* Sin número no hay enlace wa.me: la asesora lo atiende desde la app de WhatsApp Business. */}
+                {item.waPhone && (
+                  <a
+                    href={`https://wa.me/${item.waPhone.replace(/\D/g, "")}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                  >
+                    Abrir WhatsApp
+                  </a>
+                )}
                 <button
                   type="button"
                   disabled={isBusy}

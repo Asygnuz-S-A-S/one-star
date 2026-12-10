@@ -11,6 +11,7 @@
  */
 
 import { getCookieConsent } from "@/lib/cookies/consent"
+import { pushGoogleEcommerceEvent } from "./google-datalayer"
 
 export type MetaStandardEvent =
   | "PageView"
@@ -136,12 +137,17 @@ export function getPendingMetaEventCount(): number {
  * Devuelve `true` si el evento se entregó a fbq **o quedó encolado** para
  * entregarse en cuanto el píxel cargue; `false` si se descartó (sin
  * consentimiento, fuera del navegador o cola llena).
+ *
+ * El mismo evento de comercio va también al `dataLayer` de Google Tag Manager
+ * (GA4 y conversiones de Google Ads), aunque el píxel de Meta no esté configurado.
  */
 export function trackMetaEvent(
   event: MetaStandardEvent,
   params: MetaEventParams = {},
   options: MetaEventOptions = {},
 ): boolean {
+  pushGoogleEcommerceEvent(event, params, options)
+
   if (isMetaPixelLoaded()) {
     flushPendingMetaEvents()
     sendToFbq(event, params, options)

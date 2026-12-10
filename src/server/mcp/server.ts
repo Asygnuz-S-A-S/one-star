@@ -23,7 +23,7 @@ const INSTRUCTIONS = `Admin de la tienda One Star (tiendaonestar.com). Exclusivo
 - El constructor de páginas funciona con borrador: guardar_borrador_seccion no cambia la tienda; publicar_pagina sí. Antes de publicar, resume los cambios y pide confirmación.
 - Herramientas marcadas como destructivas cambian lo que ven los clientes al instante: confirma antes.
 - Para editar una sección, primero ver_pagina y envía la configuración completa modificada.
-- Productos son de SOLO LECTURA en este conector (no crea ni edita productos, ni toca el stock web/general). Solo dos escrituras: fijar_stock_tiendas (stock de las tiendas físicas para recoger en tienda) y fijar_descuento_marca (descuento parejo por marca sobre el precio normal). Ambas salen en vivo: confirma antes.
+- Productos son de SOLO LECTURA en este conector (no crea productos, no edita textos, precios ni variantes, ni toca el stock web/general). Escrituras permitidas: fijar_stock_tiendas (stock de las tiendas físicas para recoger en tienda), fijar_descuento_marca (descuento parejo por marca sobre el precio normal) y la galería de fotos por referencia: agregar_fotos_producto (suma fotos de la biblioteca con el color del producto y lo publica si tiene stock web), ordenar_fotos_producto (cambia el orden; la primera es la principal) y quitar_fotos_producto (saca fotos de la galería; el archivo sigue en la biblioteca y un producto publicado nunca queda sin fotos). Ninguna despublica. Todas salen en vivo: confirma antes. Para ver el estado de muchas referencias usa buscar_por_referencia; para ver las URLs de las fotos de un producto, ver_producto.
 - Este conector no tiene acceso a pedidos, clientes, leads, PQRS, usuarios, cupones ni secretos/credenciales.`
 
 interface JsonRpcRequest {

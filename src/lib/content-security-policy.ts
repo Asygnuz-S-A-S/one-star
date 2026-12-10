@@ -49,6 +49,9 @@ export function buildContentSecurityPolicy({
     "https://www.googleadservices.com",
     "https://googleads.g.doubleclick.net",
     "https://stats.g.doubleclick.net",
+    // Conversiones y audiencias de Google Ads: gtag reporta a google.com (y al dominio del país) por fetch/beacon.
+    "https://www.google.com",
+    "https://www.google.com.co",
     // Microsoft Clarity (telemetría y analítica de comportamiento)
     "https://*.clarity.ms",
     "https://c.bing.com",
@@ -75,7 +78,8 @@ export function buildContentSecurityPolicy({
     `connect-src ${connectSources.join(" ")}`,
     // `www.facebook.com`: el iframe que fbevents usa para ese form POST.
     // `www.googletagmanager.com`: iframe noscript de GTM.
-    "frame-src 'self' https://*.epayco.co https://www.google.com https://maps.google.com https://*.addi.com https://*.addi-staging.com https://www.facebook.com https://www.googletagmanager.com",
+    // `td.doubleclick.net`: iframe que usa la etiqueta de Google Ads para audiencias.
+    "frame-src 'self' https://*.epayco.co https://www.google.com https://maps.google.com https://*.addi.com https://*.addi-staging.com https://www.facebook.com https://www.googletagmanager.com https://td.doubleclick.net",
     // `www.facebook.com`: cuando fbevents agrupa eventos (batching) los envía
     // con un form POST dentro de un iframe, no por GET. Sin esto el navegador
     // bloquea todo salvo el PageView simple.
