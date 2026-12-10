@@ -524,8 +524,10 @@ porque pueden ser ids sensibles a mayúsculas. La migración
 
 **Un solo contenedor.** Google Analytics 4 y Google Ads se configuran dentro de Google
 Tag Manager (contenedor `GTM-MQNJPJ8B`, cuenta "one star"). En el servidor solo se
-define `GTM_CONTAINER_ID`. `GA_MEASUREMENT_ID` y `GOOGLE_ADS_ID` quedan vacías: si se
-definen junto con GTM, GA4 cuenta cada vista y cada compra dos veces.
+define `NEXT_PUBLIC_GTM_ID` (la variable que pasa `docker-compose.prod.yml`; `layout.tsx`
+también lee `GTM_CONTAINER_ID` si está en el entorno). `NEXT_PUBLIC_GA_MEASUREMENT_ID` y
+`NEXT_PUBLIC_GOOGLE_ADS_ID` quedan vacías: si se definen junto con GTM, GA4 cuenta cada
+vista y cada compra dos veces.
 
 **Cuándo carga.** `GoogleTagManager` solo se inyecta con el consentimiento de cookies
 aceptado y nunca en `/admin`.
