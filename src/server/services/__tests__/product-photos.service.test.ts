@@ -99,6 +99,9 @@ describe("addProductPhotosByReference", () => {
     await expect(
       addProductPhotosByReference({ referencia: "VN000D3HY28", fotos: ["https://otro-sitio.com/foto.png"] })
     ).rejects.toThrow()
+    await expect(
+      addProductPhotosByReference({ referencia: "VN000D3HY28", fotos: ["https://user:pass@res.cloudinary.com/x/a.png"] })
+    ).rejects.toThrow()
     expect(repo.appendProductImagesRecord).not.toHaveBeenCalled()
   })
 

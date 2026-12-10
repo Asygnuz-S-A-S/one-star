@@ -8,13 +8,25 @@ export const productReferenceSchema = z
   .max(60)
   .regex(/^[A-Za-z0-9._-]+$/, "La referencia solo admite letras, números, punto, guion y guion bajo.")
 
+function isSafeHttpsUrl(value: string, expectedHost?: string): boolean {
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== "https:") return false
+    if (parsed.username || parsed.password) return false
+    if (expectedHost && parsed.hostname !== expectedHost) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Solo fotos que ya están en la biblioteca de la tienda (Cloudinary), nunca enlaces de terceros. */
 const storePhotoUrlSchema = z
   .string()
   .trim()
   .url()
   .refine(
-    (value) => value.startsWith("https://res.cloudinary.com/"),
+    (value) => isSafeHttpsUrl(value, "res.cloudinary.com"),
     "Solo se aceptan fotos ya subidas a la biblioteca de la tienda (https://res.cloudinary.com/…)."
   )
 
@@ -38,7 +50,7 @@ const productPhotoUrlSchema = z
   .string()
   .trim()
   .url()
-  .refine((value) => value.startsWith("https://"), "La URL de la foto debe empezar por https://")
+  .refine((value) => isSafeHttpsUrl(value), "La URL de la foto debe empezar por https://")
 
 export const ReorderProductPhotosInputSchema = z.object({
   referencia: productReferenceSchema,
