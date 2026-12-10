@@ -106,8 +106,9 @@ const CLOUDINARY_UPLOAD_RE = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/up
 /**
  * Optimiza imágenes de Cloudinary para Open Graph (WhatsApp, Facebook, X):
  * recorta bordes blancos sobrantes (`e_trim:10`), deja el producto en un cuadrado central de ~620x600
- * (WhatsApp muestra una miniatura cuadrada recortada del centro) y lo encuadra a 1200x630 JPG liviano
- * para que WhatsApp renderice tarjeta grande y nítida en lugar de miniatura borrosa.
+ * (WhatsApp muestra una miniatura cuadrada recortada del centro) y lo encuadra a 1200x630 JPG.
+ * El relleno toma el color del borde de la foto (`b_auto:border`): con fondo blanco las fotos de fondo
+ * gris quedaban como un recuadro gris pegado. `q_auto:best` porque WhatsApp vuelve a comprimir la miniatura.
  */
 export function buildOpenGraphImage(url: string, alt: string): { url: string; alt: string; width?: number; height?: number } {
   const match = url.match(CLOUDINARY_UPLOAD_RE)
@@ -117,11 +118,25 @@ export function buildOpenGraphImage(url: string, alt: string): { url: string; al
     return { url, alt, width: 1200, height: 630 }
   }
   return {
-    url: `${prefix}e_trim:10/c_fit,w_620,h_600/c_lpad,w_1200,h_630,b_white,q_auto:good,f_jpg/${rest}`,
+    url: `${prefix}e_trim:10/c_fit,w_620,h_600/c_lpad,w_1200,h_630,b_auto:border,q_auto:best,f_jpg/${rest}`,
     alt,
     width: 1200,
     height: 630,
   }
+}
+
+/**
+ * Foto de producto para enviarla como imagen en WhatsApp (no como vista previa de un enlace):
+ * conserva el encuadre original, la limita a 1200 px por lado y la entrega en JPG de alta calidad.
+ * La vista previa de un enlace siempre es una miniatura que WhatsApp reduce y recomprime;
+ * una imagen enviada se ve completa y nítida. Si la URL no es de Cloudinary se devuelve igual.
+ */
+export function buildWhatsAppImageUrl(url: string): string {
+  const match = url.match(CLOUDINARY_UPLOAD_RE)
+  if (!match) return url
+  const [, prefix, rest] = match
+  if (rest.startsWith("c_limit,w_1200,h_1200/")) return url
+  return `${prefix}c_limit,w_1200,h_1200/q_auto:best,f_jpg/${rest}`
 }
 
 export function buildProductMetadata(product: SeoProduct, ctx: SeoContext): Metadata {

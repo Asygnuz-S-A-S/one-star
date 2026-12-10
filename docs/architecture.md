@@ -574,7 +574,9 @@ en `frame-src`, para las conversiones y audiencias de Google Ads.
 POSTGRES_USER=...                 # Inicializa el contenedor PostgreSQL de producción
 POSTGRES_PASSWORD=...             # Solo en el entorno del servidor; nunca versionar
 POSTGRES_DB=...                   # Base creada por el contenedor PostgreSQL
-DATABASE_URL=postgresql://...     # Conexión de runtime
+DATABASE_URL=postgresql://...     # Conexión de runtime. En producción agregar ?connection_limit=10&pool_timeout=20
+                                  # (src/server/db/prisma.ts comparte un solo PrismaClient por proceso; con 10
+                                  # conexiones por instancia queda margen bajo el max_connections=100 de Postgres)
 DIRECT_URL=postgresql://...       # Conexión directa para migraciones de Prisma
 DATABASE_STARTUP_MAX_ATTEMPTS=12  # Intentos de conexión del entrypoint Docker antes de abortar
 DATABASE_STARTUP_RETRY_SECONDS=5  # Segundos entre sondeos de conexión del entrypoint
@@ -643,6 +645,10 @@ ANTHROPIC_MODEL=claude-sonnet-5  # Opcional; ya es el default
 # relaxedQuery + note para que el asistente presente esos productos como parecidos.
 # La búsqueda por texto (src/lib/search-terms.ts, también la de la tienda) recorta plurales y masculino/femenino
 # (negro/negra → "negr"), ignora palabras de relleno y la talla escrita después de "talla".
+# Cada producto trae whatsappImageUrl (foto JPG nítida hasta 1200 px para enviarla como imagen, no como
+# vista previa de enlace) y otherColors: los demás colores de su familia publicados y con stock (con size,
+# solo los que tienen esa talla). GET /api/assistant/stock agrega whatsappImageUrl y otherColors (con la
+# talla pedida) cuando existen, para ofrecer "también lo tenemos en …".
 ASSISTANT_API_KEY=...            # Clave requerida en x-assistant-key (sin ella los endpoints responden 503)
 ASSISTANT_RATE_LIMIT_PER_MIN=60  # Rate limit general por minuto (default: 60)
 ASSISTANT_PHONE_RATE_LIMIT_PER_MIN=30 # Rate limit por waPhone por minuto en rutas POST de leads (default: 30)

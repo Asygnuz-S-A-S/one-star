@@ -56,6 +56,8 @@ describe("Assistant API Routes", () => {
             inStock: true,
             url: "https://onestar.com.co/productos/vans-asher",
             imageUrl: "https://img.test/1.jpg",
+            whatsappImageUrl: "https://img.test/1.jpg",
+            otherColors: [],
           },
         ],
       })
