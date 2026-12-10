@@ -597,6 +597,10 @@ ANTHROPIC_MODEL=claude-sonnet-5  # Opcional; ya es el default
 # API del Asistente WhatsApp (n8n — ver /api/assistant/* y src/server/services/assistant-auth.service.ts)
 # GET /api/assistant/products acepta q, brand, gender, size, maxPrice, limit (1-5) y onSale=true
 # (solo productos en oferta: Black Week, descuentos por marca). salePrice != null = precio con descuento.
+# Si q no encuentra nada, repite la búsqueda quitando la última palabra (máx. 3 veces, nunca vacía) y responde
+# relaxedQuery + note para que el asistente presente esos productos como parecidos.
+# La búsqueda por texto (src/lib/search-terms.ts, también la de la tienda) recorta plurales y masculino/femenino
+# (negro/negra → "negr"), ignora palabras de relleno y la talla escrita después de "talla".
 ASSISTANT_API_KEY=...            # Clave requerida en x-assistant-key (sin ella los endpoints responden 503)
 ASSISTANT_RATE_LIMIT_PER_MIN=60  # Rate limit general por minuto (default: 60)
 ASSISTANT_PHONE_RATE_LIMIT_PER_MIN=30 # Rate limit por waPhone por minuto en rutas POST de leads (default: 30)

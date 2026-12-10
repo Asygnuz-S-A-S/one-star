@@ -38,7 +38,16 @@ export interface AssistantProductDTO {
 export interface AssistantProductsResponse {
   total: number
   products: AssistantProductDTO[]
+  /**
+   * Si la búsqueda exacta no encontró nada y se repitió con menos palabras, el texto que sí dio resultados.
+   * El asistente debe presentar esos productos como parecidos, no como lo que el cliente pidió.
+   */
+  relaxedQuery?: string
+  note?: string
 }
+
+/** Máximo de búsquedas extra cuando la exacta no encuentra nada. */
+const MAX_RELAXED_SEARCHES = 3
 
 export interface AssistantStockResponse {
   product: string
@@ -91,6 +100,9 @@ function mapOrderStatusToClient(status: string): string {
  * 1. Consulta productos para el asistente:
  * Solo publicados y con stock, orden razonable, máximo 5 resultados,
  * búsqueda sin tildes ni mayúsculas, filtros por marca, género, talla y precio máximo.
+ * Si el texto no encuentra nada, se repite quitando la última palabra (hasta 3 veces y nunca
+ * por debajo de una palabra): "chuck 70 negro bota" → "chuck 70 negro" → "chuck 70". Así el
+ * asistente no le dice al cliente que no hay cuando el modelo sí existe con otro color o nombre.
  */
 export async function searchAssistantProducts(
   query: AssistantProductsQuery,
@@ -109,7 +121,22 @@ export async function searchAssistantProducts(
     ...(query.onSale ? { isOnSaleOnly: true } : {}),
   }
 
-  const result = await getProducts(filter, limit)
+  let result = await getProducts(filter, limit)
+
+  let relaxedQuery: string | undefined
+  if (result.total === 0 && filter.q) {
+    const words = filter.q.split(/\s+/).filter(Boolean)
+    for (let attempt = 0; attempt < MAX_RELAXED_SEARCHES && words.length > 1; attempt++) {
+      words.pop()
+      const shorter = words.join(" ")
+      const retry = await getProducts({ ...filter, q: shorter }, limit)
+      if (retry.total > 0) {
+        result = retry
+        relaxedQuery = shorter
+        break
+      }
+    }
+  }
 
   const products: AssistantProductDTO[] = result.products.map((prod) => {
     const availableVariants = prod.variants.filter((v) => (v.stock ?? 0) > 0)
@@ -143,6 +170,12 @@ export async function searchAssistantProducts(
   return {
     total: result.total,
     products,
+    ...(relaxedQuery
+      ? {
+          relaxedQuery,
+          note: `No hubo coincidencia exacta con "${filter.q}". Estos resultados son para "${relaxedQuery}": preséntalos como opciones parecidas.`,
+        }
+      : {}),
   }
 }
 
