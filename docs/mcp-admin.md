@@ -7,9 +7,11 @@ Exclusivo para **Super Admin**. Permite pedirle a Claude cambios de contenido y 
   Las únicas escrituras de catálogo son:
   - `fijar_stock_tiendas`: stock de las tiendas físicas, para recoger en tienda.
   - `fijar_descuento_marca`: descuento parejo por marca, calculado sobre el precio normal.
-  - `agregar_fotos_producto`: suma fotos de la biblioteca a un producto por referencia y lo publica si tiene stock web. Nunca borra fotos ni despublica.
+  - `agregar_fotos_producto`: suma fotos de la biblioteca a un producto por referencia, con el color de sus tallas, y lo publica si tiene stock web. No despublica.
+  - `ordenar_fotos_producto`: cambia el orden de la galería (la primera es la principal).
+  - `quitar_fotos_producto`: saca fotos de la galería del producto; el archivo sigue en la biblioteca. Un producto publicado nunca queda sin fotos.
 - **Pedidos, clientes, leads, PQRS, newsletter, usuarios, cupones ni secretos/credenciales.**
-- Tampoco borra registros: eso se hace manualmente en el admin.
+- Tampoco borra registros (salvo quitar fotos de la galería de un producto con `quitar_fotos_producto`): eso se hace manualmente en el admin.
 
 ## 1. Crear tu token (solo Super Admin)
 
@@ -92,7 +94,9 @@ Responde con la URL de Cloudinary (carpeta `one-star/productos`) y queda en **Ar
 | `fijar_stock_tiendas` | Inventario de tiendas físicas: `copiarStockWeb: true` (cada talla con su stock web) o `cantidad` fija | **Sí, al instante** (no toca el stock web ni el general) |
 | `fijar_descuento_marca` | Precios de oferta por marca | **Sí, al instante** (respeta los productos con un descuento mayor, salvo `respetarMayorDescuento: false`) |
 | `buscar_por_referencia` | Solo lectura: estado de hasta 100 referencias (nombre, enlace, publicado, stock web, fotos) | No |
-| `agregar_fotos_producto` | Fotos de catálogo por referencia (SKU base). Las fotos se suben antes con `POST /api/mcp/upload` o `subir_imagen`; solo acepta URLs de Cloudinary | **Sí, al instante**: publica el producto si queda con fotos y tiene stock web; nunca borra fotos ni despublica |
+| `agregar_fotos_producto` | Fotos de catálogo por referencia (SKU base). Las fotos se suben antes con `POST /api/mcp/upload` o `subir_imagen`; solo acepta URLs de Cloudinary. Quedan con el color que tenga más tallas (o el que se mande en `color`), porque el admin no deja guardar fotos sin color | **Sí, al instante**: publica el producto si queda con fotos y tiene stock web; nunca borra fotos ni despublica |
+| `ordenar_fotos_producto` | Orden de la galería por referencia: las URLs enviadas quedan primero, las demás después en su orden. Para cambiar la principal basta mandar esa URL | **Sí, al instante** |
+| `quitar_fotos_producto` | Saca fotos de la galería por referencia y renumera las que quedan; el archivo sigue en la biblioteca | **Sí, al instante**: falla si el producto está publicado y quedaría sin fotos |
 
 ## 4. Seguridad
 
