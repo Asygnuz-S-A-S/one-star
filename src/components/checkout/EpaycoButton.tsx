@@ -5,6 +5,8 @@ import Script from "next/script"
 
 import { useCspNonce } from "@/app/providers"
 import { holdStockWhilePaying } from "@/app/checkout/actions"
+import { trackFirstPartyEvent } from "@/lib/tracking/first-party"
+import { scrubErrorDetail, type PaymentErrorReason } from "@/lib/analytics/funnel-events"
 
 export interface EpaycoCheckoutData {
   orderId: string
@@ -62,14 +64,29 @@ export default function EpaycoButton({
   const publicKey = process.env.NEXT_PUBLIC_EPAYCO_PUBLIC_KEY
   const reference = orderId.slice(-8).toUpperCase()
 
+  /** Medición propia: por qué no se pudo pagar (sin datos personales). */
+  const reportPaymentError = useCallback(
+    (reason: PaymentErrorReason, detail?: unknown) => {
+      trackFirstPartyEvent("payment_error", {
+        orderId,
+        provider: "epayco",
+        reason,
+        detail: scrubErrorDetail(detail),
+      })
+    },
+    [orderId],
+  )
+
   const openCheckout = useCallback(() => {
     setError(null)
 
     if (!publicKey) {
+      reportPaymentError("missing_public_key")
       setError("Falta configurar la llave pública de ePayco.")
       return
     }
     if (!window.ePayco) {
+      reportPaymentError("script_unavailable")
       setError("No se pudo cargar la pasarela de pagos. Recarga la página e inténtalo de nuevo.")
       return
     }
@@ -114,13 +131,16 @@ export default function EpaycoButton({
         state_billing: department,
         country_billing: "CO",
       })
+      trackFirstPartyEvent("payment_opened", { orderId, provider: "epayco" })
     } catch (err) {
       console.error("[EpaycoButton] No se pudo abrir el checkout:", err)
+      reportPaymentError("open_failed", err)
       setError("No se pudo abrir la pasarela de pagos. Inténtalo de nuevo.")
     }
   }, [
     publicKey, isTest, reference, orderId, amount, baseUrl, guestToken,
     customerEmail, customerName, customerLastName, address, phone, city, department, cedula,
+    reportPaymentError,
   ])
 
   return (
@@ -130,7 +150,10 @@ export default function EpaycoButton({
         src="https://checkout.epayco.co/checkout.js"
         strategy="afterInteractive"
         onLoad={() => setIsReady(true)}
-        onError={() => setError("No se pudo cargar la pasarela de pagos.")}
+        onError={() => {
+          reportPaymentError("script_load_failed")
+          setError("No se pudo cargar la pasarela de pagos.")
+        }}
       />
 
       <button

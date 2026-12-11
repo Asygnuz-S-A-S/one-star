@@ -50,7 +50,7 @@ function IconCartEmpty() {
 }
 
 export default function CarritoPage() {
-  const { items, removeItem, updateQuantity, subtotal, clearCart } = useCart()
+  const { items, removeItem, updateQuantity, subtotal } = useCart()
   const shippingRates = useShippingRates()
   const giftCardValidityMonths = useGiftCardValidityMonths()
   const router = useRouter()
@@ -211,7 +211,8 @@ export default function CarritoPage() {
 
           <div className="pt-4">
             <button
-              onClick={clearCart}
+              // Uno por uno: así cada producto cuenta como «quitado de la bolsa» en la medición propia.
+              onClick={() => items.forEach((item) => removeItem(item.id))}
               className="font-montserrat text-sm text-[#4A4A4A] underline hover:text-[#E31C23] transition-colors"
             >
               Vaciar carrito

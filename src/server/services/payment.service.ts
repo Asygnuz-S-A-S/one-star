@@ -7,7 +7,11 @@ import {
   sendOrderConfirmation,
   type OrderDTO,
 } from "./order.service"
-import { releaseOrderStockReservation, updateOrderPaymentReference } from "../repositories/order.repository"
+import {
+  findOrdersByPaymentReference,
+  releaseOrderStockReservation,
+  updateOrderPaymentReference,
+} from "../repositories/order.repository"
 import { sendMetaPurchaseForOrder } from "./meta-conversions.service"
 import { issueAndSendGiftCardsForOrder } from "./gift-card.service"
 import { getUserByEmail } from "./user.service"
@@ -39,6 +43,8 @@ export type PaymentOutcome =
   | "late_approval"
   | "pending"
   | "order_not_found"
+  /** El webhook no aplicó la notificación: ePayco o el historial la contradicen. */
+  | "verification_failed"
 
 export interface PaymentResult {
   outcome: PaymentOutcome
@@ -178,6 +184,134 @@ export async function applyPaymentNotification(
       // PENDING (3) u otro código: el pedido sigue esperando confirmación.
       return { outcome: "pending", order }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Webhook: verificación de lo que la firma NO cubre.
+//
+// La firma de ePayco es SHA256(cliente^llave^ref_payco^transacción^monto^moneda):
+// NO cubre la factura (`x_id_invoice`), el estado (`x_cod_response`) ni la marca
+// de pruebas (`x_test_request`). Con una notificación firmada de un pago
+// RECHAZADO alguien podría cambiar el estado a 1, o la factura por otro pedido
+// del mismo valor, y la firma seguiría pasando. Por eso, antes de marcar un
+// pedido como pagado, se le pregunta a ePayco por esa referencia y se usan SUS
+// datos. Si la consulta no responde (pasa en producción), se mantiene la firma y
+// el monto, pero una referencia ya registrada no se acepta sobre otro pedido ni
+// sobre un pedido cuyo pago con esa referencia ya quedó rechazado.
+// ---------------------------------------------------------------------------
+
+export type WebhookVerification =
+  /** ePayco confirmó factura, estado y monto: se aplicaron sus datos. */
+  | "verified"
+  /** La consulta a ePayco no respondió: se aplicó la notificación firmada. */
+  | "unverified"
+  /** No hacía falta (la notificación no marca el pedido como pagado). */
+  | "not_needed"
+  /** ePayco o el historial contradicen la notificación: no se aplicó nada. */
+  | "rejected"
+
+export interface WebhookPaymentResult extends PaymentResult {
+  verification: WebhookVerification
+  /** Motivo corto cuando `verification` es `rejected` (sin datos sensibles). */
+  reason?: string
+}
+
+/** Notificación firmada tal como llegó al webhook. */
+export type WebhookPaymentNotification = PaymentNotification
+
+function sameAmount(a: string, b: string): boolean {
+  const left = Number.parseFloat(a)
+  const right = Number.parseFloat(b)
+  return Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) <= AMOUNT_TOLERANCE
+}
+
+function rejectNotification(
+  notification: WebhookPaymentNotification,
+  reason: string,
+): WebhookPaymentResult {
+  console.warn(
+    `[payment] Notificación del webhook NO aplicada (${reason}): pedido=${notification.orderId} ref=${notification.refPayco}`
+  )
+  return { outcome: "verification_failed", order: null, verification: "rejected", reason }
+}
+
+/**
+ * Historial local de la referencia: una transacción pertenece a un solo pedido,
+ * y una referencia que ya quedó rechazada o fallida no se puede volver pagada.
+ * `null` = no hay nada que lo impida.
+ */
+async function checkReferenceHistory(
+  notification: WebhookPaymentNotification,
+  marksPaid: boolean,
+): Promise<string | null> {
+  if (!notification.refPayco) return null
+  const registered = await findOrdersByPaymentReference(notification.refPayco)
+  if (registered.some((order) => order.id !== notification.orderId)) {
+    return "referencia de otro pedido"
+  }
+  if (
+    marksPaid &&
+    registered.some(
+      (order) =>
+        order.id === notification.orderId &&
+        (order.paymentStatus === "REJECTED" || order.paymentStatus === "FAILED")
+    )
+  ) {
+    return "referencia ya registrada como rechazada"
+  }
+  return null
+}
+
+/**
+ * Aplica una notificación del webhook de ePayco (ya con la firma verificada).
+ * Lo que marca el pedido como pagado se confirma antes con ePayco; el resto
+ * sigue el camino de siempre, con el control de referencia de otro pedido.
+ */
+export async function applyWebhookPaymentNotification(
+  notification: WebhookPaymentNotification
+): Promise<WebhookPaymentResult> {
+  const marksPaid = notification.codResponse === EpaycoStatus.ACCEPTED
+
+  const historyProblem = await checkReferenceHistory(notification, marksPaid)
+  if (historyProblem) return rejectNotification(notification, historyProblem)
+
+  if (!marksPaid) {
+    const result = await applyPaymentNotification(notification)
+    return { ...result, verification: "not_needed" }
+  }
+
+  const transaction = notification.refPayco ? await fetchEpaycoTransaction(notification.refPayco) : null
+
+  if (!transaction || !transaction.invoice) {
+    // La consulta de ePayco falla seguido (responde "Error de datos o conexión"
+    // aun con pagos aprobados reales). Se mantiene firma + monto + historial.
+    console.warn(
+      `[payment] Pago confirmado SIN verificación externa (la consulta a ePayco no respondió): pedido=${notification.orderId} ref=${notification.refPayco}`
+    )
+    const result = await applyPaymentNotification(notification)
+    return { ...result, verification: "unverified" }
+  }
+
+  if (transaction.invoice !== notification.orderId) {
+    return rejectNotification(notification, "ePayco reporta otra factura")
+  }
+  if (transaction.codResponse !== EpaycoStatus.ACCEPTED) {
+    return rejectNotification(notification, "ePayco no reporta el pago como aprobado")
+  }
+  if (!sameAmount(transaction.amount, notification.amount)) {
+    return rejectNotification(notification, "ePayco reporta otro monto")
+  }
+
+  // Se aplican los datos de ePayco, no los del cuerpo recibido. El monto contra
+  // el pedido y la marca de pruebas se vuelven a revisar adentro.
+  const result = await applyPaymentNotification({
+    orderId: transaction.invoice,
+    refPayco: transaction.refPayco || notification.refPayco,
+    amount: transaction.amount,
+    codResponse: transaction.codResponse,
+    testRequest: transaction.testRequest,
+  })
+  return { ...result, verification: "verified" }
 }
 
 export type ReferencePaymentStatus = "approved" | "pending" | "rejected" | "unknown"

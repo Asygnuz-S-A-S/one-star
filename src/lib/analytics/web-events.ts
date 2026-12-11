@@ -17,6 +17,13 @@ export type WebEventKind =
   | "ADD_TO_CART"
   | "CHECKOUT_START"
   | "PURCHASE"
+  // Explícitos: los manda el navegador con un nombre de evento (ver `funnel-events.ts`).
+  | "REMOVE_FROM_CART"
+  | "BEGIN_CHECKOUT"
+  | "ORDER_CREATED"
+  | "PAYMENT_OPENED"
+  | "PAYMENT_ERROR"
+  | "PAYMENT_RETURNED"
 
 export interface ClassifiedWebEvent {
   type: WebEventKind

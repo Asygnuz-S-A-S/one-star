@@ -6,6 +6,7 @@ import Link from "next/link"
 import { useCart } from "@/store"
 import { formatCOP } from "@/lib/shop-utils"
 import { buildMetaCommerceParams, trackMetaEvent } from "@/lib/tracking/meta-pixel"
+import { trackFirstPartyEvent } from "@/lib/tracking/first-party"
 import { checkPaymentStatus, type PaymentStatusResult } from "./actions"
 
 interface SavedItem {
@@ -73,6 +74,11 @@ function CheckoutSuccessContent() {
       .then((result) => {
         if (cancelled) return
         setView({ kind: "result", result })
+        // Medición propia: volvió de la pasarela, con el estado que confirmó el servidor.
+        trackFirstPartyEvent("payment_returned", {
+          status: result.status,
+          ...(result.orderId ? { orderId: result.orderId } : {}),
+        })
 
         // Solo un pago aprobado o en proceso cierra la compra: si fue
         // rechazado el carrito se conserva para reintentar.

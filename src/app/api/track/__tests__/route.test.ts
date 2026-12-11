@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
     cookies: vi.fn(async () => cookieStore),
     consumePublicRateLimit: vi.fn(),
     trackWebHit: vi.fn(),
+    trackFunnelEvent: vi.fn(),
   }
 })
 
@@ -27,6 +28,7 @@ vi.mock("@/server/services/web-analytics.service", () => ({
   SESSION_COOKIE: "os_sid",
   VISITOR_COOKIE: "os_vid",
   trackWebHit: mocks.trackWebHit,
+  trackFunnelEvent: mocks.trackFunnelEvent,
 }))
 
 import { POST } from "../route"
@@ -192,6 +194,103 @@ describe("POST /api/track", () => {
     })
 
     const res = await POST(req)
+    expect(res.status).toBe(204)
+  })
+})
+
+describe("POST /api/track — eventos explícitos del embudo", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.cookieStore.get.mockReturnValue(undefined)
+    mocks.consumePublicRateLimit.mockResolvedValue({ allowed: true })
+    mocks.trackFunnelEvent.mockResolvedValue({ eventId: "evt-1", cookiesToSet: [] })
+  })
+
+  function post(body: unknown, headers: Record<string, string> = {}) {
+    return POST(
+      new Request("http://localhost/api/track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }),
+    )
+  }
+
+  it("guarda add_to_cart con el servicio de eventos, no como vista", async () => {
+    mocks.cookieStore.get.mockImplementation((name: string) =>
+      name === "os_vid" ? { value: "vid" } : name === "os_sid" ? { value: "sid" } : undefined,
+    )
+
+    const res = await post(
+      {
+        event: "add_to_cart",
+        path: "/productos/vans-old-skool",
+        data: { productSlug: "vans-old-skool", size: "40", price: 289000, quantity: 1, source: "ficha" },
+      },
+      { "user-agent": "Mozilla/5.0 (iPhone)" },
+    )
+
+    expect(res.status).toBe(204)
+    expect(mocks.trackWebHit).not.toHaveBeenCalled()
+    expect(mocks.trackFunnelEvent).toHaveBeenCalledWith({
+      event: "add_to_cart",
+      path: "/productos/vans-old-skool",
+      data: { productSlug: "vans-old-skool", size: "40", price: 289000, quantity: 1, source: "ficha" },
+      userAgent: "Mozilla/5.0 (iPhone)",
+      visitorCookie: "vid",
+      sessionCookie: "sid",
+    })
+  })
+
+  it("rechaza con 400 un evento con datos de más o desconocido, sin tocar la base", async () => {
+    const extra = await post({
+      event: "order_created",
+      path: "/checkout",
+      data: { orderId: "cm1", total: 1, phone: "3001234567" },
+    })
+    const unknown = await post({ event: "login", path: "/", data: {} })
+
+    expect(extra.status).toBe(400)
+    expect(unknown.status).toBe(400)
+    expect(mocks.consumePublicRateLimit).not.toHaveBeenCalled()
+    expect(mocks.trackFunnelEvent).not.toHaveBeenCalled()
+  })
+
+  it("comparte el límite por IP con las vistas", async () => {
+    mocks.consumePublicRateLimit.mockResolvedValue({ allowed: false })
+
+    const res = await post({ event: "begin_checkout", path: "/checkout", data: { items: 1, value: 100 } })
+
+    expect(res.status).toBe(429)
+    expect(mocks.consumePublicRateLimit).toHaveBeenCalledWith("web-analytics", expect.any(Headers), expect.any(Object))
+    expect(mocks.trackFunnelEvent).not.toHaveBeenCalled()
+  })
+
+  it("siembra las cookies que devuelva el servicio", async () => {
+    mocks.trackFunnelEvent.mockResolvedValue({
+      eventId: "evt-1",
+      cookiesToSet: [{ name: "os_vid", value: "nuevo", maxAge: 31536000 }],
+    })
+
+    await post({ event: "payment_returned", path: "/checkout/success", data: { status: "approved" } })
+
+    expect(mocks.cookieStore.set).toHaveBeenCalledWith(
+      "os_vid",
+      "nuevo",
+      expect.objectContaining({ httpOnly: true, sameSite: "lax", maxAge: 31536000 }),
+    )
+  })
+
+  it("responde 204 aunque guardar el evento falle", async () => {
+    mocks.trackFunnelEvent.mockRejectedValue(new Error("db caída"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const res = await post({
+      event: "payment_error",
+      path: "/checkout",
+      data: { provider: "epayco", reason: "script_load_failed" },
+    })
+
     expect(res.status).toBe(204)
   })
 })

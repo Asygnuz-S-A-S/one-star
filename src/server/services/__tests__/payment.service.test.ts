@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("server-only", () => ({}))
 
@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   sendOrderConfirmation: vi.fn(),
   updateOrderPaymentReference: vi.fn(),
   releaseOrderStockReservation: vi.fn(),
+  findOrdersByPaymentReference: vi.fn(),
   sendMetaPurchaseForOrder: vi.fn(),
   fetchEpaycoTransaction: vi.fn(),
   getUserByEmail: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/server/services/order.service", () => ({
 vi.mock("@/server/repositories/order.repository", () => ({
   updateOrderPaymentReference: mocks.updateOrderPaymentReference,
   releaseOrderStockReservation: mocks.releaseOrderStockReservation,
+  findOrdersByPaymentReference: mocks.findOrdersByPaymentReference,
 }))
 vi.mock("@/server/services/meta-conversions.service", () => ({
   sendMetaPurchaseForOrder: mocks.sendMetaPurchaseForOrder,
@@ -45,7 +47,11 @@ vi.mock("@/server/services/epayco.service", async (importOriginal) => {
   return { ...original, fetchEpaycoTransaction: mocks.fetchEpaycoTransaction }
 })
 
-import { applyPaymentNotification, confirmPaymentByReference } from "../payment.service"
+import {
+  applyPaymentNotification,
+  applyWebhookPaymentNotification,
+  confirmPaymentByReference,
+} from "../payment.service"
 
 const pendingOrder = {
   id: "order-1",
@@ -476,5 +482,176 @@ describe("handleGuestAccountInvitation — post-payment effects", () => {
 
     expect(mocks.createGuestAccountInviteToken).not.toHaveBeenCalled()
     expect(mocks.sendGuestAccountInvitationEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe("applyWebhookPaymentNotification — lo que la firma no cubre", () => {
+  const epaycoApproved = {
+    refPayco: "ref-1",
+    transactionId: "tx-1",
+    invoice: "order-1",
+    amount: "150000.00",
+    currencyCode: "COP",
+    codResponse: "1",
+    transactionState: "Aceptada",
+    testRequest: "FALSE",
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv("NEXT_PUBLIC_EPAYCO_TEST", "false")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.sendOrderConfirmation.mockResolvedValue(undefined)
+    mocks.sendMetaPurchaseForOrder.mockResolvedValue({ sent: true })
+    mocks.updateOrderPaymentReference.mockResolvedValue({})
+    mocks.changeOrderStatus.mockResolvedValue(undefined)
+    mocks.closeOrderWithoutPayment.mockResolvedValue(true)
+    mocks.findOrdersByPaymentReference.mockResolvedValue([])
+    mocks.getUserByEmail.mockResolvedValue(null)
+    mocks.createGuestAccountInviteToken.mockResolvedValue("token")
+    mocks.sendGuestAccountInvitationEmail.mockResolvedValue(undefined)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("aprobado legítimo: ePayco lo confirma y se paga con los datos de ePayco", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue(epaycoApproved)
+    mocks.getOrderById.mockResolvedValueOnce(pendingOrder).mockResolvedValueOnce(paidOrder)
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, testRequest: "FALSE" })
+
+    expect(mocks.fetchEpaycoTransaction).toHaveBeenCalledWith("ref-1")
+    expect(result).toMatchObject({ outcome: "paid", verification: "verified" })
+    expect(mocks.changeOrderStatus).toHaveBeenCalledWith("order-1", "PAID")
+  })
+
+  it("ePayco reporta otra factura: no se paga ningún pedido", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue({ ...epaycoApproved, invoice: "order-otro" })
+
+    const result = await applyWebhookPaymentNotification(accepted)
+
+    expect(result).toMatchObject({ outcome: "verification_failed", verification: "rejected" })
+    expect(mocks.getOrderById).not.toHaveBeenCalled()
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+    expect(mocks.updateOrderPaymentReference).not.toHaveBeenCalled()
+  })
+
+  it("ePayco reporta el pago como rechazado aunque el cuerpo diga aprobado: no se paga", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue({ ...epaycoApproved, codResponse: "2" })
+
+    const result = await applyWebhookPaymentNotification(accepted)
+
+    expect(result).toMatchObject({ outcome: "verification_failed", verification: "rejected" })
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+    expect(mocks.closeOrderWithoutPayment).not.toHaveBeenCalled()
+  })
+
+  it("ePayco reporta otro monto: no se paga", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue({ ...epaycoApproved, amount: "1000.00" })
+
+    const result = await applyWebhookPaymentNotification(accepted)
+
+    expect(result.outcome).toBe("verification_failed")
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("consulta caída y la referencia ya quedó rechazada en ese pedido: no se paga", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue(null)
+    mocks.findOrdersByPaymentReference.mockResolvedValue([
+      { id: "order-1", status: "CANCELLED", paymentStatus: "REJECTED" },
+    ])
+
+    const result = await applyWebhookPaymentNotification(accepted)
+
+    expect(result).toMatchObject({ outcome: "verification_failed", reason: "referencia ya registrada como rechazada" })
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("la referencia ya pertenece a otro pedido: no se acepta sobre este (ni se consulta)", async () => {
+    mocks.findOrdersByPaymentReference.mockResolvedValue([
+      { id: "order-original", status: "CANCELLED", paymentStatus: "REJECTED" },
+    ])
+
+    const result = await applyWebhookPaymentNotification(accepted)
+
+    expect(result).toMatchObject({ outcome: "verification_failed", reason: "referencia de otro pedido" })
+    expect(mocks.fetchEpaycoTransaction).not.toHaveBeenCalled()
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("consulta caída y sin historial: se mantiene firma + monto y se paga (sin verificación externa)", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue(null)
+    mocks.getOrderById.mockResolvedValueOnce(pendingOrder).mockResolvedValueOnce(paidOrder)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    const result = await applyWebhookPaymentNotification(accepted)
+
+    expect(result).toMatchObject({ outcome: "paid", verification: "unverified" })
+    expect(mocks.changeOrderStatus).toHaveBeenCalledWith("order-1", "PAID")
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("SIN verificación externa"))
+  })
+
+  it("consulta caída: el monto se sigue exigiendo", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue(null)
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, amount: "1.00" })
+
+    expect(result.outcome).toBe("amount_mismatch")
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("transacción de pruebas con la tienda en vivo: no se paga (dato del cuerpo)", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue({ ...epaycoApproved, testRequest: "TRUE" })
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, testRequest: "TRUE" })
+
+    expect(result.outcome).toBe("test_ignored")
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("transacción de pruebas aunque el cuerpo lo oculte: manda lo que diga ePayco", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue({ ...epaycoApproved, testRequest: "TRUE" })
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, testRequest: "FALSE" })
+
+    expect(result.outcome).toBe("test_ignored")
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("transacción de pruebas con la consulta caída: tampoco se paga", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue(null)
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, testRequest: "TRUE" })
+
+    expect(result.outcome).toBe("test_ignored")
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("un rechazo no necesita consulta externa y cierra el pedido como siempre", async () => {
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, codResponse: "2" })
+
+    expect(result).toMatchObject({ outcome: "rejected", verification: "not_needed" })
+    expect(mocks.fetchEpaycoTransaction).not.toHaveBeenCalled()
+    expect(mocks.closeOrderWithoutPayment).toHaveBeenCalledWith("order-1", "REJECTED")
+  })
+
+  it("un rechazo con la referencia de otro pedido no cierra este pedido", async () => {
+    mocks.findOrdersByPaymentReference.mockResolvedValue([
+      { id: "order-original", status: "PENDING", paymentStatus: "PENDING" },
+    ])
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, codResponse: "2" })
+
+    expect(result.outcome).toBe("verification_failed")
+    expect(mocks.closeOrderWithoutPayment).not.toHaveBeenCalled()
   })
 })
