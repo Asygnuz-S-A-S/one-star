@@ -41,6 +41,18 @@ export function productCutoutUrl(src: string): string {
   return src.replace("/image/upload/", "/image/upload/e_background_removal/e_trim/")
 }
 
+/**
+ * Foto de producto recortada al borde del tenis (quita el blanco sobrante), para que en las
+ * tarjetas del catálogo todos los productos se vean del mismo tamaño aunque las fotos vengan
+ * con encuadres distintos (sesión propia con mucho aire, fotos de marca al ras, etc.).
+ * La tolerancia 20 cubre fondos casi blancos (≈246) y el ruido del JPEG.
+ * URLs que no son de Cloudinary, o que ya traen un recorte, se devuelven igual.
+ */
+export function productFrameUrl(src: string): string {
+  if (!src.includes("res.cloudinary.com") || !src.includes("/image/upload/") || /\/image\/upload\/(?:[^/]+\/)*e_trim/.test(src)) return src
+  return src.replace("/image/upload/", "/image/upload/e_trim:20/")
+}
+
 /** La foto original de una URL sin fondo (respaldo mientras Cloudinary procesa ese tamaño). */
 export function withoutCutout(src: string): string {
   return src.replace("/image/upload/e_background_removal/e_trim/", "/image/upload/")

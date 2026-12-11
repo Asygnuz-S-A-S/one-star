@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest"
-import cloudinaryLoader, { productCutoutUrl, withoutCutout } from "../cloudinary-loader"
+import cloudinaryLoader, { productCutoutUrl, productFrameUrl, withoutCutout } from "../cloudinary-loader"
+
+describe("productFrameUrl", () => {
+  const src = "https://res.cloudinary.com/demo/image/upload/v1/one-star/productos/DSC00204_EDITADA.jpg"
+
+  it("recorta el blanco sobrante antes de que el loader escale", () => {
+    const framed = productFrameUrl(src)
+    expect(framed).toBe("https://res.cloudinary.com/demo/image/upload/e_trim:20/v1/one-star/productos/DSC00204_EDITADA.jpg")
+    expect(cloudinaryLoader({ src: framed, width: 640 })).toBe(
+      "https://res.cloudinary.com/demo/image/upload/e_trim:20/f_auto,q_auto,w_640/v1/one-star/productos/DSC00204_EDITADA.jpg"
+    )
+  })
+
+  it("no toca rutas locales, otras URLs ni fotos ya recortadas", () => {
+    expect(productFrameUrl("/placeholder-product.svg")).toBe("/placeholder-product.svg")
+    expect(productFrameUrl("https://images.unsplash.com/photo-1")).toBe("https://images.unsplash.com/photo-1")
+    expect(productFrameUrl(productFrameUrl(src))).toBe(productFrameUrl(src))
+    const cutout = productCutoutUrl(src)
+    expect(productFrameUrl(cutout)).toBe(cutout)
+  })
+})
 
 describe("cloudinaryLoader", () => {
   it("transforma URLs de Cloudinary insertando f_auto,q_auto,w_{width} tras /image/upload/", () => {
