@@ -8,6 +8,8 @@ import { motion } from "motion/react"
 import { useCart, useCartStore } from "@/store"
 import { formatCOP } from "@/lib/shop-utils"
 import { buildMetaCommerceParams, trackMetaEvent } from "@/lib/tracking/meta-pixel"
+import { trackFirstPartyEvent } from "@/lib/tracking/first-party"
+import { cartLineEventData, scrubErrorDetail } from "@/lib/analytics/funnel-events"
 import { COLOMBIA_DEPARTMENTS } from "@/lib/colombia-departments"
 import { getShippingCost } from "@/lib/shipping"
 import { useDeliveryDays, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
@@ -225,6 +227,11 @@ function CheckoutForm({
             store.updateQuantity(res.item.id, Math.max(existing.quantity, res.item.quantity))
           } else {
             store.addItem(res.item)
+            // Enlace del asistente de WhatsApp: también es agregar a la bolsa (sin AddToCart en Meta).
+            trackFirstPartyEvent(
+              "add_to_cart",
+              cartLineEventData(res.item, res.item.quantity, "enlace_whatsapp"),
+            )
           }
           setPreloadNotice({
             kind: "ready",
@@ -260,12 +267,22 @@ function CheckoutForm({
 
   // InitiateCheckout una sola vez por visita al checkout, con el carrito inicial.
   const hasTrackedCheckout = useRef(false)
+  // La medición propia (begin_checkout) sale una sola vez aunque el píxel reintente.
+  const hasTrackedBeginCheckout = useRef(false)
   useEffect(() => {
     if (hasTrackedCheckout.current || items.length === 0) return
+    const params = buildMetaCommerceParams(items)
+    const firstParty = hasTrackedBeginCheckout.current
+      ? undefined
+      : {
+          event: "begin_checkout" as const,
+          data: { items: params.num_items ?? items.length, value: params.value ?? 0 },
+        }
+    hasTrackedBeginCheckout.current = true
     // Solo lo damos por enviado si se entregó o quedó encolado. Antes se
     // marcaba de entrada y, si el píxel no había cargado todavía, el evento
     // se perdía para siempre: el checkout nunca llegaba a Meta.
-    const tracked = trackMetaEvent("InitiateCheckout", buildMetaCommerceParams(items))
+    const tracked = trackMetaEvent("InitiateCheckout", params, { firstParty })
     if (!tracked) return
     hasTrackedCheckout.current = true
     void trackLeadCheckoutStageAction().catch(() => {})
@@ -493,14 +510,28 @@ function CheckoutForm({
       total,
     })
 
+    if (result.success && result.epaycoData) {
+      trackFirstPartyEvent("order_created", {
+        orderId: result.epaycoData.orderId,
+        total: result.epaycoData.amount,
+      })
+    }
+
     if (result.success && result.epaycoData && chosenPayment === "addi") {
       // Con Addi elegido en el paso 4 se va directo a Addi; si falla, queda la pantalla de pago con ePayco.
       clearCheckoutDraft(getCheckoutSessionStorage())
       const addi = await startAddiPaymentAction({ orderId: result.epaycoData.orderId, guestToken: result.epaycoData.guestToken }).catch(() => null)
       if (addi?.success) {
+        trackFirstPartyEvent("payment_opened", { orderId: result.epaycoData.orderId, provider: "addi" })
         window.location.assign(addi.redirectUrl)
         return
       }
+      trackFirstPartyEvent("payment_error", {
+        orderId: result.epaycoData.orderId,
+        provider: "addi",
+        reason: "addi_start_failed",
+        detail: scrubErrorDetail(addi?.error),
+      })
       setSubmitting(false)
       setServerError(addi?.error ?? "No pudimos conectar con Addi. Puedes pagar con ePayco.")
       setEpaycoData(result.epaycoData)

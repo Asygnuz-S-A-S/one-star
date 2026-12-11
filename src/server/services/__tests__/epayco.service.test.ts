@@ -195,6 +195,95 @@ describe("parseEpaycoWebhookPayload", () => {
   })
 })
 
+import { parseEpaycoNotificationBody } from "../epayco.service"
+
+describe("parseEpaycoNotificationBody", () => {
+  const fields = { x_id_invoice: "order-abc", x_ref_payco: "123", x_amount: "150000.00" }
+
+  it("lee un formulario urlencoded", async () => {
+    const parsed = await parseEpaycoNotificationBody({
+      contentType: "application/x-www-form-urlencoded",
+      body: new URLSearchParams(fields).toString(),
+    })
+
+    expect(parsed.format).toBe("urlencoded")
+    expect(parseEpaycoWebhookPayload(parsed.fields).x_invoice).toBe("order-abc")
+    expect(parsed.fieldNames).toEqual(["x_id_invoice", "x_ref_payco", "x_amount"])
+  })
+
+  it("lee JSON y convierte números a texto sin tocar el formato", async () => {
+    const parsed = await parseEpaycoNotificationBody({
+      contentType: "application/json",
+      body: JSON.stringify({ ...fields, x_cod_response: 1, x_test_request: false }),
+    })
+
+    const payload = parseEpaycoWebhookPayload(parsed.fields)
+    expect(parsed.format).toBe("json")
+    expect(payload.x_amount).toBe("150000.00")
+    expect(payload.x_cod_response).toBe("1")
+    expect(payload.x_test_request).toBe("false")
+  })
+
+  it("ignora objetos y nulos dentro del JSON", async () => {
+    const parsed = await parseEpaycoNotificationBody({
+      contentType: "application/json",
+      body: JSON.stringify({ ...fields, x_extra: { a: 1 }, x_null: null }),
+    })
+
+    expect(parsed.fields.get("x_extra")).toBeNull()
+    expect(parsed.fields.get("x_null")).toBeNull()
+  })
+
+  it("un JSON que no es objeto queda como ilegible", async () => {
+    const parsed = await parseEpaycoNotificationBody({ contentType: "application/json", body: "[1,2]" })
+
+    expect(parsed.format).toBe("unreadable")
+    expect(parsed.fieldNames).toEqual([])
+  })
+
+  it("un multipart roto no lanza", async () => {
+    const parsed = await parseEpaycoNotificationBody({
+      contentType: "multipart/form-data; boundary=xyz",
+      body: "esto no es multipart",
+    })
+
+    expect(parsed.format).toBe("unreadable")
+  })
+
+  it("un cuerpo vacío sin query queda vacío", async () => {
+    const parsed = await parseEpaycoNotificationBody({ contentType: null, body: "   " })
+
+    expect(parsed.format).toBe("empty")
+    expect(parseEpaycoWebhookPayload(parsed.fields).x_invoice).toBe("")
+  })
+
+  it("un texto sin forma reconocible no se interpreta", async () => {
+    const parsed = await parseEpaycoNotificationBody({ contentType: "text/plain", body: "hola" })
+
+    expect(parsed.format).toBe("unreadable")
+    expect(parsed.fieldNames).toEqual([])
+  })
+
+  it("la query solo se usa si el cuerpo no trae campos x_*", async () => {
+    const parsed = await parseEpaycoNotificationBody({
+      contentType: "application/json",
+      body: JSON.stringify(fields),
+      query: new URLSearchParams({ x_id_invoice: "otra" }),
+    })
+
+    expect(parsed.format).toBe("json")
+    expect(parsed.fields.get("x_id_invoice")).toBe("order-abc")
+  })
+
+  it("recorta la lista de nombres para el registro", async () => {
+    const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`campo_${i}_${"x".repeat(60)}`, "v"]))
+    const parsed = await parseEpaycoNotificationBody({ contentType: "application/json", body: JSON.stringify(many) })
+
+    expect(parsed.fieldNames).toHaveLength(40)
+    expect(parsed.fieldNames.every((name) => name.length <= 40)).toBe(true)
+  })
+})
+
 describe("fetchEpaycoTransaction", () => {
   const fetchMock = vi.fn()
 

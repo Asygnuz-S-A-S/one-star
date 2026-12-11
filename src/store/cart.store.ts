@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import { persist, createJSONStorage } from "zustand/middleware"
 import { isLegacyGiftCardCartItemId } from "@/lib/gift-card"
+import { cartLineEventData } from "@/lib/analytics/funnel-events"
+import { trackFirstPartyEvent } from "@/lib/tracking/first-party"
 
 export interface CartItem {
   id: string
@@ -32,6 +34,16 @@ interface CartState {
   openCart: () => void
   closeCart: () => void
   toggleCart: () => void
+}
+
+/**
+ * Medición propia: quitar de la bolsa. Vive aquí porque es el único punto por
+ * el que pasan el cajón, la página del carrito y el resumen del checkout.
+ * Vaciar la bolsa al pagar (`clearCart`) no es quitar: no se mide.
+ */
+function trackCartRemoval(item: CartItem, quantity: number): void {
+  if (quantity <= 0) return
+  trackFirstPartyEvent("remove_from_cart", cartLineEventData(item, quantity))
 }
 
 /** Cantidad dentro del stock conocido de la variante (sin tope si no se conoce). */
@@ -72,7 +84,7 @@ export function migratePersistedCart(
 
 export const useCartStore = create<CartState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       items: [],
       isOpen: false,
       totalItems: 0,
@@ -93,13 +105,17 @@ export const useCartStore = create<CartState>()(
           return { items, ...computeTotals(items) }
         }),
 
-      removeItem: (variantId) =>
+      removeItem: (variantId) => {
+        const removed = get().items.find((i) => i.id === variantId)
         set((state) => {
           const items = state.items.filter((i) => i.id !== variantId)
           return { items, ...computeTotals(items) }
-        }),
+        })
+        if (removed) trackCartRemoval(removed, removed.quantity)
+      },
 
-      updateQuantity: (variantId, quantity) =>
+      updateQuantity: (variantId, quantity) => {
+        const before = get().items.find((i) => i.id === variantId)
         set((state) => {
           const items =
             quantity <= 0
@@ -108,7 +124,12 @@ export const useCartStore = create<CartState>()(
                   i.id === variantId ? { ...i, quantity: clampToStock(quantity, i.maxQuantity) } : i
                 )
           return { items, ...computeTotals(items) }
-        }),
+        })
+        if (before) {
+          const after = get().items.find((i) => i.id === variantId)?.quantity ?? 0
+          trackCartRemoval(before, before.quantity - after)
+        }
+      },
 
       clearCart: () => set({ items: [], totalItems: 0, subtotal: 0 }),
 

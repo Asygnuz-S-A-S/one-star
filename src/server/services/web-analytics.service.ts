@@ -1,6 +1,6 @@
 import "server-only"
 import { randomUUID } from "node:crypto"
-import type { WebEventType } from "@prisma/client"
+import type { Prisma, WebEventType } from "@prisma/client"
 import {
   classifyDevice,
   classifyWebEvent,
@@ -19,25 +19,26 @@ import {
   deleteWebEventsOlderThan,
   findAnalyticsSummary,
   findCampaignRevenue,
-  findFunnel,
   findProductsViewedNotPurchased,
   findRecentFilterEvents,
   findTopCategories,
   findTopProducts,
   findTopSearches,
   findTrafficSources,
-  findUtmCampaignPerformance,
   replaceVisitorMetaFbc,
   upsertWebVisitor,
   type AnalyticsSummaryRow,
   type CampaignRevenueRow,
-  type FunnelRow,
   type SearchTermRow,
   type TopProductRow,
   type TopSlugRow,
   type TrafficSourceRow,
-  type UtmCampaignRow,
 } from "../repositories/web-analytics.repository"
+import { getFunnelReport, type FunnelReport } from "./funnel-analytics.service"
+import {
+  FUNNEL_EVENT_TYPE,
+  type FunnelEventName,
+} from "@/lib/analytics/funnel-events"
 
 /**
  * Analítica propia: recibe un hit del navegador, resuelve el visitante por su
@@ -184,26 +185,41 @@ async function syncVisitorFbc(
   }
 }
 
-export async function trackWebHit(input: TrackHitInput): Promise<TrackHitResult> {
-  const cookiesToSet: TrackHitResult["cookiesToSet"] = []
+type CookieToSet = { name: string; value: string; maxAge?: number }
 
-  let anonId = input.visitorCookie ?? null
+/** Resuelve visitante y sesión desde las cookies; las que falten o vengan manipuladas se crean. */
+function resolveTrackingIds(
+  visitorCookie: string | null | undefined,
+  sessionCookie: string | null | undefined,
+): { anonId: string; sessionId: string; isFirstHit: boolean; cookiesToSet: CookieToSet[] } {
+  const cookiesToSet: CookieToSet[] = []
+
+  let anonId = visitorCookie ?? null
   if (!isValidCookieId(anonId)) {
     anonId = randomUUID()
     cookiesToSet.push({ name: VISITOR_COOKIE, value: anonId, maxAge: VISITOR_COOKIE_MAX_AGE })
   }
 
-  let sessionId = input.sessionCookie ?? null
+  let sessionId = sessionCookie ?? null
   if (!isValidCookieId(sessionId)) {
     sessionId = randomUUID()
     // Sin maxAge: dura lo que dure la ventana del navegador.
     cookiesToSet.push({ name: SESSION_COOKIE, value: sessionId })
   }
 
+  const isFirstHit = cookiesToSet.some((cookie) => cookie.name === VISITOR_COOKIE)
+  return { anonId, sessionId, isFirstHit, cookiesToSet }
+}
+
+export async function trackWebHit(input: TrackHitInput): Promise<TrackHitResult> {
+  const { anonId, sessionId, isFirstHit, cookiesToSet } = resolveTrackingIds(
+    input.visitorCookie,
+    input.sessionCookie,
+  )
+
   const query = input.query ?? ""
   const path = normalizePath(input.path)
   const classified = classifyWebEvent(path, query)
-  const isFirstHit = cookiesToSet.some((cookie) => cookie.name === VISITOR_COOKIE)
 
   const replay = input.consentReplay === true
   const visitor = await upsertWebVisitor({
@@ -236,6 +252,70 @@ export async function trackWebHit(input: TrackHitInput): Promise<TrackHitResult>
   })
 
   return { eventId: event.id, classified, cookiesToSet }
+}
+
+export interface TrackFunnelEventInput {
+  event: FunnelEventName
+  path: string
+  /** Detalle ya validado por `trackEventSchema` (sin datos personales). */
+  data: Record<string, unknown>
+  userAgent?: string | null
+  visitorCookie?: string | null
+  sessionCookie?: string | null
+}
+
+export interface TrackFunnelEventResult {
+  eventId: string
+  cookiesToSet: CookieToSet[]
+}
+
+/**
+ * Guarda un evento explícito del embudo (agregar a la bolsa, abrir la pasarela,
+ * un error de pago…). Sigue las mismas reglas que una vista: nada de IP ni
+ * user-agent completo, y no toca UTM ni el clic del anuncio (eso es de la vista
+ * de aterrizaje, con su propio consentimiento).
+ */
+export async function trackFunnelEvent(input: TrackFunnelEventInput): Promise<TrackFunnelEventResult> {
+  const { anonId, sessionId, isFirstHit, cookiesToSet } = resolveTrackingIds(
+    input.visitorCookie,
+    input.sessionCookie,
+  )
+  const path = normalizePath(input.path)
+
+  const visitor = await upsertWebVisitor({
+    anonId,
+    landingPath: isFirstHit ? path : null,
+    referrer: null,
+    device: classifyDevice(input.userAgent),
+    utm: EMPTY_UTM,
+  })
+
+  const productSlug =
+    typeof input.data.productSlug === "string" ? input.data.productSlug.slice(0, 200) : null
+
+  const event = await createWebEvent({
+    visitorId: visitor.id,
+    sessionId,
+    type: FUNNEL_EVENT_TYPE[input.event] as WebEventType,
+    path,
+    categorySlug: null,
+    productSlug,
+    brandSlug: null,
+    searchTerm: null,
+    filters: undefined,
+    data: stripUndefined(input.data),
+  })
+
+  return { eventId: event.id, cookiesToSet }
+}
+
+/** JSON sin claves `undefined` (Prisma no las acepta dentro de un Json). */
+function stripUndefined(data: Record<string, unknown>): Prisma.InputJsonObject {
+  const clean: Record<string, Prisma.InputJsonValue> = {}
+  for (const [key, value] of Object.entries(data)) {
+    if (value !== undefined && value !== null) clean[key] = value as Prisma.InputJsonValue
+  }
+  return clean
 }
 
 export interface FilterUsageRow {
@@ -288,22 +368,6 @@ export function parseAnalyticsWindow(raw: string | undefined | null): AnalyticsW
   return (ANALYTICS_WINDOWS as readonly number[]).includes(parsed)
     ? (parsed as AnalyticsWindow)
     : DEFAULT_ANALYTICS_WINDOW
-}
-
-export interface AnalyticsFunnel extends FunnelRow {
-  /** % de quienes vieron producto y llegaron al checkout. */
-  viewToCheckout: number
-  /** % de quienes empezaron el checkout y compraron. */
-  checkoutToPurchase: number
-  /** % de quienes vieron producto y terminaron comprando. */
-  viewToPurchase: number
-}
-
-export interface UtmCampaignPerformance extends UtmCampaignRow {
-  /** % de visitantes de la campaña que iniciaron checkout. */
-  visitToCheckout: number
-  /** % de visitantes de la campaña que terminaron comprando. */
-  visitToPurchase: number
 }
 
 // ---------------------------------------------------------------------------
@@ -521,8 +585,8 @@ export async function getCampaignRoasReport(
 export interface AnalyticsDashboard {
   days: AnalyticsWindow
   summary: AnalyticsSummaryRow
-  funnel: AnalyticsFunnel
-  utmCampaigns: UtmCampaignPerformance[]
+  /** Embudo completo, por campaña, conjunto y anuncio, más bolsa y errores de pago. */
+  funnel: FunnelReport
   campaignRoas: CampaignRoasReport
   topProducts: TopProductRow[]
   viewedNotPurchased: TopSlugRow[]
@@ -530,11 +594,6 @@ export interface AnalyticsDashboard {
   topFilters: FilterUsageRow[]
   topSearches: SearchTermRow[]
   trafficSources: TrafficSourceRow[]
-}
-
-function percentage(part: number, total: number): number {
-  if (total <= 0) return 0
-  return Math.round((part / total) * 1000) / 10
 }
 
 /**
@@ -546,8 +605,7 @@ export async function getAnalyticsDashboard(
 ): Promise<AnalyticsDashboard> {
   const [
     summary,
-    funnelRow,
-    utmCampaignRows,
+    funnel,
     topProducts,
     viewedNotPurchased,
     topCategories,
@@ -557,8 +615,7 @@ export async function getAnalyticsDashboard(
     campaignRoas,
   ] = await Promise.all([
     findAnalyticsSummary(days),
-    findFunnel(days),
-    findUtmCampaignPerformance(days, 25),
+    getFunnelReport(days),
     findTopProducts(days, 10),
     findProductsViewedNotPurchased(days, 10),
     findTopCategories(days, 10),
@@ -571,17 +628,7 @@ export async function getAnalyticsDashboard(
   return {
     days,
     summary,
-    funnel: {
-      ...funnelRow,
-      viewToCheckout: percentage(funnelRow.checkoutStarters, funnelRow.productViewers),
-      checkoutToPurchase: percentage(funnelRow.buyers, funnelRow.checkoutStarters),
-      viewToPurchase: percentage(funnelRow.buyers, funnelRow.productViewers),
-    },
-    utmCampaigns: utmCampaignRows.map((row) => ({
-      ...row,
-      visitToCheckout: percentage(row.checkoutStarters, row.visitors),
-      visitToPurchase: percentage(row.buyers, row.visitors),
-    })),
+    funnel,
     campaignRoas,
     topProducts,
     viewedNotPurchased,

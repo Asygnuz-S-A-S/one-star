@@ -69,6 +69,7 @@ describe("POST /api/epayco/webhook", () => {
     vi.stubEnv("EPAYCO_PRIVATE_KEY", PRIVATE_KEY)
     vi.stubEnv("AUTH_SECRET", "test-secret")
     vi.stubEnv("NODE_ENV", "test")
+    vi.spyOn(console, "info").mockImplementation(() => {})
     mocks.applyPaymentNotification.mockResolvedValue({
       outcome: "paid",
       order: { id: "order-abc", customerPhone: "3001234567" },
@@ -163,9 +164,211 @@ describe("POST /api/epayco/webhook", () => {
   })
 })
 
+/** Petición con cuerpo crudo y el Content-Type que se quiera (o ninguno). */
+function rawRequest(
+  body: BodyInit | null,
+  contentType: string | null,
+  url = "http://localhost/api/epayco/webhook"
+): NextRequest {
+  const headers: Record<string, string> = {}
+  if (contentType) headers["content-type"] = contentType
+  return new Request(url, { method: "POST", headers, body }) as unknown as NextRequest
+}
+
+function stubCredentials() {
+  vi.clearAllMocks()
+  vi.stubEnv("EPAYCO_CUSTOMER_ID", CUSTOMER_ID)
+  vi.stubEnv("EPAYCO_PRIVATE_KEY", PRIVATE_KEY)
+  vi.stubEnv("AUTH_SECRET", "test-secret")
+  vi.stubEnv("NODE_ENV", "test")
+  vi.spyOn(console, "info").mockImplementation(() => {})
+  mocks.applyPaymentNotification.mockResolvedValue({ outcome: "paid", order: { id: "order-abc" } })
+  mocks.linkOrderToLead.mockResolvedValue({ id: "lead_1", stage: "COMPRO" })
+}
+
+const expectedNotification = {
+  orderId: "order-abc",
+  refPayco: "987654321",
+  amount: "150000.00",
+  codResponse: "1",
+  testRequest: "",
+}
+
+describe("POST /api/epayco/webhook — formatos del checkout v2", () => {
+  beforeEach(stubCredentials)
+
+  it("acepta JSON con los mismos campos x_* (antes respondía 500)", async () => {
+    const response = await POST(rawRequest(JSON.stringify(epaycoForm()), "application/json"))
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("acepta JSON con charset y valores numéricos", async () => {
+    const body = { ...epaycoForm(), x_cod_response: 1 }
+    const response = await POST(rawRequest(JSON.stringify(body), "application/json; charset=utf-8"))
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("acepta JSON con los campos envueltos en `data`", async () => {
+    const response = await POST(
+      rawRequest(JSON.stringify({ success: true, data: epaycoForm() }), "application/json")
+    )
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("acepta multipart/form-data", async () => {
+    const form = new FormData()
+    for (const [key, value] of Object.entries(epaycoForm())) form.append(key, value)
+    // Sin Content-Type explícito: Request arma el boundary del multipart.
+    const response = await POST(
+      new Request("http://localhost/api/epayco/webhook", { method: "POST", body: form }) as unknown as NextRequest
+    )
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("reconoce un formulario aunque llegue sin Content-Type", async () => {
+    const response = await POST(rawRequest(new URLSearchParams(epaycoForm()).toString(), null))
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("reconoce JSON aunque llegue como text/plain", async () => {
+    const response = await POST(rawRequest(JSON.stringify(epaycoForm()), "text/plain"))
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("si el cuerpo viene vacío, lee los campos de la URL", async () => {
+    const query = new URLSearchParams(epaycoForm()).toString()
+    const response = await POST(rawRequest(null, null, `http://localhost/api/epayco/webhook?${query}`))
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("la firma se exige igual en JSON: un monto alterado se rechaza con 401", async () => {
+    const tampered = { ...epaycoForm(), x_amount: "1.00" }
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const response = await POST(rawRequest(JSON.stringify(tampered), "application/json"))
+
+    expect(response.status).toBe(401)
+    expect(mocks.applyPaymentNotification).not.toHaveBeenCalled()
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[epayco/webhook] Firma inválida: notificación rechazada",
+      expect.objectContaining({
+        contentType: "application/json",
+        formato: "json",
+        campos: expect.arrayContaining(["x_ref_payco", "x_amount", "x_signature"]),
+        factura: "order-abc",
+        firma: "64 caracteres",
+      })
+    )
+  })
+
+  it("el registro de una firma inválida no lleva valores, firma ni llaves", async () => {
+    const fields = epaycoForm({ x_signature: "f".repeat(64) })
+    const withPii = { ...fields, x_customer_email: "cliente@correo.com", x_customer_phone: "3001234567" }
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    await POST(rawRequest(JSON.stringify(withPii), "application/json"))
+
+    const logged = JSON.stringify(errorSpy.mock.calls)
+    expect(logged).toContain("x_customer_email")
+    expect(logged).not.toContain("cliente@correo.com")
+    expect(logged).not.toContain("3001234567")
+    expect(logged).not.toContain("f".repeat(64))
+    expect(logged).not.toContain(PRIVATE_KEY)
+    expect(logged).not.toContain("150000.00")
+  })
+
+  it("un JSON roto responde 400 y registra el tipo de contenido, no el cuerpo", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const response = await POST(rawRequest('{"x_id_invoice": "order-abc", roto', "application/json"))
+
+    expect(response.status).toBe(400)
+    expect(mocks.applyPaymentNotification).not.toHaveBeenCalled()
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[epayco/webhook] Notificación sin factura (x_id_invoice): no se pudo leer",
+      expect.objectContaining({ contentType: "application/json", formato: "unreadable", campos: [] })
+    )
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("order-abc")
+  })
+
+  it("un cuerpo sin campos de ePayco responde 400 y registra los nombres de campo", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const response = await POST(
+      rawRequest(JSON.stringify({ evento: "pago", referencia: "123" }), "application/json")
+    )
+
+    expect(response.status).toBe(400)
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Notificación sin factura"),
+      expect.objectContaining({ formato: "json", campos: ["evento", "referencia"] })
+    )
+  })
+
+  it("mantiene el control de monto del servicio: monto distinto no paga y responde 200", async () => {
+    mocks.applyPaymentNotification.mockResolvedValue({ outcome: "amount_mismatch", order: {} })
+
+    const response = await POST(rawRequest(JSON.stringify(epaycoForm()), "application/json"))
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({ outcome: "amount_mismatch" })
+    expect(mocks.linkOrderToLead).not.toHaveBeenCalled()
+  })
+
+  it("sin credenciales sigue fallando cerrado aunque llegue JSON", async () => {
+    vi.stubEnv("EPAYCO_CUSTOMER_ID", "")
+    vi.stubEnv("EPAYCO_PRIVATE_KEY", "")
+    vi.stubEnv("NEXT_PUBLIC_EPAYCO_TEST", "false")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const response = await POST(rawRequest(JSON.stringify(epaycoForm()), "application/json"))
+
+    expect(response.status).toBe(503)
+    expect(mocks.applyPaymentNotification).not.toHaveBeenCalled()
+  })
+})
+
 describe("GET /api/epayco/webhook", () => {
+  beforeEach(stubCredentials)
+
+  function getRequest(query = ""): NextRequest {
+    return new Request(`http://localhost/api/epayco/webhook${query}`) as unknown as NextRequest
+  }
+
   it("responde ok para la verificación de disponibilidad", async () => {
-    const response = await GET()
+    const response = await GET(getRequest())
     await expect(response.json()).resolves.toEqual({ status: "ok" })
+    expect(mocks.applyPaymentNotification).not.toHaveBeenCalled()
+  })
+
+  it("procesa una confirmación por GET con la misma firma", async () => {
+    const response = await GET(getRequest(`?${new URLSearchParams(epaycoForm()).toString()}`))
+
+    expect(response.status).toBe(200)
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expectedNotification)
+  })
+
+  it("rechaza una confirmación por GET con firma inválida", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const response = await GET(
+      getRequest(`?${new URLSearchParams(epaycoForm({ x_signature: "0".repeat(64) })).toString()}`)
+    )
+
+    expect(response.status).toBe(401)
+    expect(mocks.applyPaymentNotification).not.toHaveBeenCalled()
   })
 })

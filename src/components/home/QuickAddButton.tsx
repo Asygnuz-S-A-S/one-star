@@ -6,6 +6,7 @@ import { useCart } from "@/store"
 import { getQuickAddVariantsAction } from "@/server/actions/product.actions"
 import { trackLeadCartStageAction } from "@/server/actions/lead-stage.actions"
 import { META_CURRENCY, trackMetaEvent } from "@/lib/tracking/meta-pixel"
+import { cartLineEventData } from "@/lib/analytics/funnel-events"
 
 type QuickAddVariant = Awaited<ReturnType<typeof getQuickAddVariantsAction>>[number]
 
@@ -46,14 +47,27 @@ export default function QuickAddButton({ id, slug, name, brand, imageUrl, price,
       maxQuantity: variant.stock,
     })
     void trackLeadCartStageAction({ productId: id, variantId: variant.id, productName: name }).catch(() => {})
-    trackMetaEvent("AddToCart", {
-      content_type: "product",
-      content_ids: [id],
-      content_name: name,
-      contents: [{ id, quantity: 1, item_price: effectivePrice }],
-      value: effectivePrice,
-      currency: META_CURRENCY,
-    })
+    trackMetaEvent(
+      "AddToCart",
+      {
+        content_type: "product",
+        content_ids: [id],
+        content_name: name,
+        contents: [{ id, quantity: 1, item_price: effectivePrice }],
+        value: effectivePrice,
+        currency: META_CURRENCY,
+      },
+      {
+        firstParty: {
+          event: "add_to_cart",
+          data: cartLineEventData(
+            { slug: slug ?? "", productId: id, size: variant.size, color: variant.color, price: effectivePrice },
+            1,
+            "compra_rapida",
+          ),
+        },
+      },
+    )
     setVariants(null)
     openCart()
   }

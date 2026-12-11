@@ -8,18 +8,21 @@ const deleteWebEventsOlderThan = vi.fn()
 const findRecentFilterEvents = vi.fn()
 const findTopCategories = vi.fn()
 const findAnalyticsSummary = vi.fn()
-const findFunnel = vi.fn()
+const getFunnelReport = vi.fn()
 const findTopProducts = vi.fn()
 const findProductsViewedNotPurchased = vi.fn()
 const findTopSearches = vi.fn()
 const findTrafficSources = vi.fn()
-const findUtmCampaignPerformance = vi.fn()
 const findCampaignRevenue = vi.fn()
 const replaceVisitorMetaFbc = vi.fn()
 const getAdSpendOverview = vi.fn()
 
 vi.mock("@/server/services/ad-spend.service", () => ({
   getAdSpendOverview: (...args: unknown[]) => getAdSpendOverview(...args),
+}))
+
+vi.mock("@/server/services/funnel-analytics.service", () => ({
+  getFunnelReport: (...args: unknown[]) => getFunnelReport(...args),
 }))
 
 vi.mock("@/server/repositories/web-analytics.repository", () => ({
@@ -31,12 +34,10 @@ vi.mock("@/server/repositories/web-analytics.repository", () => ({
   findRecentFilterEvents: (...args: unknown[]) => findRecentFilterEvents(...args),
   findTopCategories: (...args: unknown[]) => findTopCategories(...args),
   findAnalyticsSummary: (...args: unknown[]) => findAnalyticsSummary(...args),
-  findFunnel: (...args: unknown[]) => findFunnel(...args),
   findTopProducts: (...args: unknown[]) => findTopProducts(...args),
   findProductsViewedNotPurchased: (...args: unknown[]) => findProductsViewedNotPurchased(...args),
   findTopSearches: (...args: unknown[]) => findTopSearches(...args),
   findTrafficSources: (...args: unknown[]) => findTrafficSources(...args),
-  findUtmCampaignPerformance: (...args: unknown[]) => findUtmCampaignPerformance(...args),
 }))
 
 const {
@@ -47,6 +48,7 @@ const {
   getWebAnalyticsRetentionDays,
   getTopFilters,
   trackWebHit,
+  trackFunnelEvent,
   DEFAULT_ANALYTICS_WINDOW,
   getAnalyticsDashboard,
   parseAnalyticsWindow,
@@ -65,12 +67,11 @@ beforeEach(() => {
   findRecentFilterEvents.mockReset().mockResolvedValue([])
   findTopCategories.mockReset().mockResolvedValue([])
   findAnalyticsSummary.mockReset().mockResolvedValue({ visitors: 0, sessions: 0, events: 0, productViews: 0 })
-  findFunnel.mockReset().mockResolvedValue({ productViewers: 0, checkoutStarters: 0, buyers: 0 })
+  getFunnelReport.mockReset().mockResolvedValue({ failed: false, steps: [], byCampaign: [] })
   findTopProducts.mockReset().mockResolvedValue([])
   findProductsViewedNotPurchased.mockReset().mockResolvedValue([])
   findTopSearches.mockReset().mockResolvedValue([])
   findTrafficSources.mockReset().mockResolvedValue([])
-  findUtmCampaignPerformance.mockReset().mockResolvedValue([])
   findCampaignRevenue.mockReset().mockResolvedValue([])
   replaceVisitorMetaFbc.mockReset().mockResolvedValue(true)
   getAdSpendOverview
@@ -261,93 +262,111 @@ describe("parseAnalyticsWindow", () => {
 })
 
 describe("getAnalyticsDashboard", () => {
-  it("calcula los porcentajes del embudo", async () => {
-    findFunnel.mockResolvedValue({ productViewers: 200, checkoutStarters: 50, buyers: 10 })
+  it("entrega el embudo completo tal como lo arma su servicio", async () => {
+    const report = { failed: false, steps: [{ key: "viewed", people: 10 }], byCampaign: [] }
+    getFunnelReport.mockResolvedValue(report)
 
     const panel = await getAnalyticsDashboard(7)
 
-    expect(panel.funnel.viewToCheckout).toBe(25)
-    expect(panel.funnel.checkoutToPurchase).toBe(20)
-    expect(panel.funnel.viewToPurchase).toBe(5)
-  })
-
-  it("no divide por cero cuando no hay datos", async () => {
-    findFunnel.mockResolvedValue({ productViewers: 0, checkoutStarters: 0, buyers: 0 })
-
-    const panel = await getAnalyticsDashboard(7)
-
-    expect(panel.funnel.viewToCheckout).toBe(0)
-    expect(panel.funnel.checkoutToPurchase).toBe(0)
-    expect(panel.funnel.viewToPurchase).toBe(0)
+    expect(panel.funnel).toBe(report)
   })
 
   it("pide todas las secciones con la misma ventana", async () => {
     await getAnalyticsDashboard(30)
 
     expect(findAnalyticsSummary).toHaveBeenCalledWith(30)
-    expect(findFunnel).toHaveBeenCalledWith(30)
+    expect(getFunnelReport).toHaveBeenCalledWith(30)
     expect(findTopProducts).toHaveBeenCalledWith(30, 10)
     expect(findProductsViewedNotPurchased).toHaveBeenCalledWith(30, 10)
     expect(findTopCategories).toHaveBeenCalledWith(30, 10)
     expect(findTopSearches).toHaveBeenCalledWith(30, 10)
     expect(findTrafficSources).toHaveBeenCalledWith(30, 10)
-    expect(findUtmCampaignPerformance).toHaveBeenCalledWith(30, 25)
-  })
-
-  it("calcula las tasas de conversión por campaña UTM sin dividir por cero", async () => {
-    findUtmCampaignPerformance.mockResolvedValue([
-      {
-        campaign: "black_week_vans",
-        source: "meta",
-        medium: "cpc",
-        visitors: 100,
-        productViewers: 70,
-        checkoutStarters: 15,
-        buyers: 4,
-      },
-      {
-        campaign: "sin_visitas",
-        source: null,
-        medium: null,
-        visitors: 0,
-        productViewers: 0,
-        checkoutStarters: 0,
-        buyers: 0,
-      },
-    ])
-
-    const panel = await getAnalyticsDashboard(7)
-
-    expect(panel.utmCampaigns).toEqual([
-      {
-        campaign: "black_week_vans",
-        source: "meta",
-        medium: "cpc",
-        visitors: 100,
-        productViewers: 70,
-        checkoutStarters: 15,
-        buyers: 4,
-        visitToCheckout: 15,
-        visitToPurchase: 4,
-      },
-      {
-        campaign: "sin_visitas",
-        source: null,
-        medium: null,
-        visitors: 0,
-        productViewers: 0,
-        checkoutStarters: 0,
-        buyers: 0,
-        visitToCheckout: 0,
-        visitToPurchase: 0,
-      },
-    ])
   })
 
   it("usa la ventana por defecto si no se pasa ninguna", async () => {
     await getAnalyticsDashboard()
 
     expect(findAnalyticsSummary).toHaveBeenCalledWith(DEFAULT_ANALYTICS_WINDOW)
+  })
+})
+
+describe("trackFunnelEvent", () => {
+  it("guarda el evento explícito con su tipo, el slug en su columna y el detalle en `data`", async () => {
+    const result = await trackFunnelEvent({
+      event: "add_to_cart",
+      path: "/productos/vans-old-skool/",
+      data: { productSlug: "vans-old-skool", size: "40", price: 289000, quantity: 2, source: "ficha" },
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile",
+      visitorCookie: UUID,
+      sessionCookie: OTHER_UUID,
+    })
+
+    expect(result).toEqual({ eventId: "event-1", cookiesToSet: [] })
+    expect(createWebEvent).toHaveBeenCalledWith({
+      visitorId: "visitor-1",
+      sessionId: OTHER_UUID,
+      type: "ADD_TO_CART",
+      path: "/productos/vans-old-skool",
+      categorySlug: null,
+      productSlug: "vans-old-skool",
+      brandSlug: null,
+      searchTerm: null,
+      filters: undefined,
+      data: { productSlug: "vans-old-skool", size: "40", price: 289000, quantity: 2, source: "ficha" },
+    })
+  })
+
+  it("no toca UTM ni el clic del anuncio, y no guarda el user-agent completo", async () => {
+    await trackFunnelEvent({
+      event: "payment_error",
+      path: "/checkout",
+      data: { orderId: "ord_1", provider: "epayco", reason: "script_load_failed" },
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      visitorCookie: UUID,
+      sessionCookie: OTHER_UUID,
+    })
+
+    expect(upsertWebVisitor).toHaveBeenCalledWith({
+      anonId: UUID,
+      landingPath: null,
+      referrer: null,
+      device: "desktop",
+      utm: { source: null, medium: null, campaign: null, content: null, term: null, id: null },
+    })
+    expect(replaceVisitorMetaFbc).not.toHaveBeenCalled()
+    expect(createWebEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "PAYMENT_ERROR", productSlug: null }),
+    )
+  })
+
+  it("sin cookies crea visitante y sesión, y quita las claves vacías del detalle", async () => {
+    const result = await trackFunnelEvent({
+      event: "payment_returned",
+      path: "/checkout/success",
+      data: { status: "approved", orderId: undefined },
+      visitorCookie: null,
+      sessionCookie: "manipulada",
+    })
+
+    expect(result.cookiesToSet.map((cookie) => cookie.name)).toEqual([VISITOR_COOKIE, SESSION_COOKIE])
+    expect(upsertWebVisitor).toHaveBeenCalledWith(expect.objectContaining({ landingPath: "/checkout/success" }))
+    expect(createWebEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "PAYMENT_RETURNED", data: { status: "approved" } }),
+    )
+  })
+
+  it("cada evento del embudo cae en su tipo de WebEvent", async () => {
+    const cases = [
+      ["remove_from_cart", "REMOVE_FROM_CART"],
+      ["begin_checkout", "BEGIN_CHECKOUT"],
+      ["order_created", "ORDER_CREATED"],
+      ["payment_opened", "PAYMENT_OPENED"],
+    ] as const
+    for (const [event, type] of cases) {
+      createWebEvent.mockClear()
+      await trackFunnelEvent({ event, path: "/checkout", data: {}, visitorCookie: UUID, sessionCookie: OTHER_UUID })
+      expect(createWebEvent, event).toHaveBeenCalledWith(expect.objectContaining({ type }))
+    }
   })
 })
 

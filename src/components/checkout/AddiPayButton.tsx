@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { getAddiWidgetEvaluationAction, startAddiPaymentAction } from "@/server/actions/addi.actions"
+import { trackFirstPartyEvent } from "@/lib/tracking/first-party"
+import { scrubErrorDetail } from "@/lib/analytics/funnel-events"
 
 interface AddiPayButtonProps {
   orderId: string
@@ -35,11 +37,24 @@ export default function AddiPayButton({ orderId, amount, guestToken }: AddiPayBu
     try {
       const result = await startAddiPaymentAction({ orderId, guestToken })
       if (result.success) {
+        trackFirstPartyEvent("payment_opened", { orderId, provider: "addi" })
         window.location.assign(result.redirectUrl)
         return
       }
+      trackFirstPartyEvent("payment_error", {
+        orderId,
+        provider: "addi",
+        reason: "addi_start_failed",
+        detail: scrubErrorDetail(result.error),
+      })
       setError(result.error)
-    } catch {
+    } catch (err) {
+      trackFirstPartyEvent("payment_error", {
+        orderId,
+        provider: "addi",
+        reason: "addi_start_failed",
+        detail: scrubErrorDetail(err),
+      })
       setError("No pudimos conectar con Addi. Intenta de nuevo o usa otro medio de pago.")
     }
     setLoading(false)

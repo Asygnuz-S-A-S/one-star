@@ -9,6 +9,9 @@ vi.hoisted(() => {
   } as Storage
 })
 
+const trackFirstPartyEvent = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/tracking/first-party", () => ({ trackFirstPartyEvent }))
+
 import { CART_STORAGE_VERSION, migratePersistedCart } from "@/store/cart.store"
 
 const legacyGiftCard = {
@@ -81,5 +84,65 @@ describe("tope de stock en la bolsa", () => {
     const { clampToStock } = await import("@/store/cart.store")
     expect(clampToStock(5)).toBe(5)
     expect(clampToStock(5, 3)).toBe(3)
+  })
+})
+
+describe("medición propia: quitar de la bolsa", () => {
+  async function freshCart() {
+    const { useCartStore } = await import("@/store/cart.store")
+    const { quantity: _q, ...item } = producto
+    void _q
+    useCartStore.getState().clearCart()
+    useCartStore.getState().addItem({ ...item, size: "40", quantity: 3 })
+    trackFirstPartyEvent.mockClear()
+    return { store: useCartStore, item }
+  }
+
+  it("quitar un producto manda remove_from_cart con todas sus unidades", async () => {
+    const { store, item } = await freshCart()
+
+    store.getState().removeItem(item.id)
+
+    expect(trackFirstPartyEvent).toHaveBeenCalledTimes(1)
+    expect(trackFirstPartyEvent).toHaveBeenCalledWith("remove_from_cart", {
+      productSlug: "tarjeta-regalo",
+      productId: "prod_1",
+      size: "40",
+      color: "Rojo One Star",
+      price: 50_000,
+      quantity: 3,
+    })
+  })
+
+  it("bajar la cantidad manda solo las unidades quitadas", async () => {
+    const { store, item } = await freshCart()
+
+    store.getState().updateQuantity(item.id, 1)
+
+    expect(trackFirstPartyEvent).toHaveBeenCalledWith(
+      "remove_from_cart",
+      expect.objectContaining({ quantity: 2 }),
+    )
+  })
+
+  it("bajar a cero cuenta como quitar todo", async () => {
+    const { store, item } = await freshCart()
+
+    store.getState().updateQuantity(item.id, 0)
+
+    expect(trackFirstPartyEvent).toHaveBeenCalledWith(
+      "remove_from_cart",
+      expect.objectContaining({ quantity: 3 }),
+    )
+  })
+
+  it("subir la cantidad, quitar algo que no está o vaciar al pagar no se mide", async () => {
+    const { store, item } = await freshCart()
+
+    store.getState().updateQuantity(item.id, 5)
+    store.getState().removeItem("no-existe")
+    store.getState().clearCart()
+
+    expect(trackFirstPartyEvent).not.toHaveBeenCalled()
   })
 })

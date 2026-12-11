@@ -221,6 +221,7 @@ esas condiciones para no sobrescribir una edición administrativa concurrente.
 - **Cart** → 1:1 con User, items con Variant y Product
 - **CartItem** → quantity, variant, product
 - **Order** → estado logístico (enum `OrderStatus`: PENDING → PAID → SHIPPED → DELIVERED / CANCELLED), estado del pago (enum `PaymentStatus`: PENDING, APPROVED, REJECTED, FAILED, EXPIRED), `paidAt`, `paymentReference` (ref_payco), total, shipping (Json con dirección, método, costo y cupón), items. **Solo cuenta como venta cuando `paymentStatus = APPROVED`**: el pedido se crea PENDING al entrar al checkout de ePayco y pasa a PAID únicamente cuando la pasarela confirma (webhook `x_id_invoice` o consulta por `ref_payco` desde la página de respuesta). Los que nunca reciben notificación vencen pasadas 24 h vía `/api/cron/expire-orders` (`EXPIRED`; el cron es diario, así que en la práctica cierran entre 24 y 48 h); el correo de confirmación y el `Purchase` de Meta se disparan solo al aprobar el pago. **Reserva de stock (15 min):** al crear el pedido, `createOrderReservingStock` descuenta las unidades en la misma transacción con un decremento condicional (`stock >= cantidad`), así dos compradores no pueden llevarse la misma última unidad. El pedido queda con `stockReserved = true` y `stockReservedUntil = ahora + STOCK_RESERVATION_MINUTES` (`src/lib/stock-reservation.ts`). Si a esa hora el pedido sigue sin pago y sin referencia de la pasarela, `releaseExpiredStockReservations` devuelve las unidades. Lo corren el cron interno (cada minuto), `/api/cron/expire-orders` y cada nuevo `placeOrder`. Si hay referencia de pago (PSE o efectivo en curso), la reserva se mantiene hasta que ePayco apruebe o rechace. Al aprobarse el pago, `markOrderPaidWithStock` consume la reserva sin descontar otra vez; un pedido sin reserva (anterior al cambio, o con la reserva ya liberada) descuenta como antes. Cerrar un pedido sin pago (`closeUnpaidOrder`) también devuelve su reserva.
+- **Webhook de ePayco (`/api/epayco/webhook`)** → acepta la confirmación como formulario (checkout clásico), JSON con los mismos campos `x_*` (checkout v2 / Davipay; también envueltos en `data`) y multipart; sin `Content-Type` reconoce la forma, y si el cuerpo no trae campos usa los de la URL. Un GET con campos `x_*` se procesa igual (sin ellos responde `{ status: "ok" }`). La firma SHA256 y el control de monto son los mismos para todos los formatos. Si no puede leer la factura o la firma falla, registra (`console.error`) el `Content-Type`, el formato y los **nombres** de los campos, más factura y `ref_payco`; nunca valores, firma, llaves ni datos del cliente. `parseEpaycoNotificationBody` (`epayco.service.ts`) hace la lectura.
 - **OrderItem** → snapshot de precio, quantity, variante
 - **AbandonedCart** → email, cartData (Json), userId opcional, recoveredAt
 - **Lead / LeadEvent** → leads captados desde el asistente de WhatsApp (`waPhone` normalizado a dígitos o `null` cuando WhatsApp manda al cliente sin número; `waUserId` = ID de usuario de WhatsApp con alcance de negocio (BSUID, "CO.…"), único, que llega con o sin teléfono. `POST /api/assistant/leads` acepta `waPhone`, `waUserId` o ambos: busca primero por teléfono, luego por ID, y completa el dato que le falte al lead sin quitarle el ID a otro; `name`, `ctwaClid`, `consentAt`, `optedOut`/`optedOutAt`, `shortCode`, `productSlug`, `utmSource`/`utmMedium`/`utmCampaign`/`utmContent`, `stage` con enum `LeadStage`: `NUEVO` → `INTERESADO` → `CARRITO` → `CHECKOUT` → `ABANDONO` → `COMPRO`) y su historial en `LeadEvent`. `Order.leadId` vincula la compra con el lead mediante la cookie firmada `os_lead` (30 días, `httpOnly`, `SameSite=Lax`) o el teléfono del pedido.
@@ -371,6 +372,66 @@ la tumban.
   `/api/cron/expire-orders`) ejecuta `cleanupOldWebEvents()` usando
   `WEB_ANALYTICS_RETENTION_DAYS` (180 días por defecto) vía
   `deleteWebEventsOlderThan`.
+
+##### Eventos explícitos del embudo
+Agregar a la bolsa, abrir la pasarela o un error de pago no cambian la URL, así
+que el navegador los manda con nombre: `POST /api/track` con
+`{ event, path, data }` (`trackEventSchema`, esquema cerrado por evento: un
+campo de más se rechaza con 400). Se guardan en `WebEvent` con su tipo y el
+detalle en la columna JSON `WebEvent.data` (migración
+`20261210000000_embudo_eventos_explicitos`, solo aditiva).
+
+| Evento | `WebEventType` | Dónde se dispara | `data` |
+|---|---|---|---|
+| `add_to_cart` | `ADD_TO_CART` | Junto con el `AddToCart` de Meta (`trackMetaEvent(..., { firstParty })`): ficha, comprar ahora, compra rápida, chat, bono de regalo. También el producto que precarga un enlace del asistente de WhatsApp | `productSlug` (también en su columna), `productId`, `size`, `color`, `price`, `quantity`, `source` |
+| `remove_from_cart` | `REMOVE_FROM_CART` | `cart.store` (`removeItem` y bajar cantidad): cajón, página del carrito, resumen del checkout. Vaciar la bolsa al pagar no cuenta | igual que arriba, con las unidades quitadas |
+| `begin_checkout` | `BEGIN_CHECKOUT` | Junto con `InitiateCheckout`: checkout con productos, una vez por visita | `items`, `value` |
+| `order_created` | `ORDER_CREATED` | El formulario del checkout creó el pedido | `orderId`, `total` |
+| `payment_opened` | `PAYMENT_OPENED` | `EpaycoButton` tras `handler.open()`; redirección a Addi | `orderId`, `provider` |
+| `payment_error` | `PAYMENT_ERROR` | No cargó `checkout.js`, `window.ePayco` no estaba, falta la llave, `open()` lanzó, Addi no aceptó | `orderId`, `provider`, `reason` (lista cerrada), `detail` (mensaje técnico de máx. 120 caracteres, sin correos ni números largos) |
+| `payment_returned` | `PAYMENT_RETURNED` | Página de respuesta, con el estado que confirmó el servidor | `status` (`approved`/`pending`/`rejected`/`unknown`), `orderId` |
+
+- **Privacidad y consentimiento:** las mismas reglas que una vista. No llevan
+  datos personales, IP ni user-agent completo, y no tocan UTM ni el clic del
+  anuncio, así que se registran con o sin consentimiento de cookies (el píxel y
+  GTM siguen dependiendo de él). Comparten el límite de 120/min por IP.
+- `ADD_TO_CART` ya existía en el enum pero nada lo escribía; `CHECKOUT_START`
+  (visita a `/checkout`) y `PURCHASE` (visita a la página de respuesta) se siguen
+  guardando por ruta, pero el embudo nuevo no los usa: `PURCHASE` también lo ve
+  quien tuvo el pago rechazado.
+- «Páginas vistas» del panel solo cuenta los tipos de vista, no los explícitos.
+
+##### Embudo en `/admin/analitica`
+`funnel-analytics.service.ts` / `funnel-analytics.repository.ts`. Personas
+distintas (visitante `os_vid`) con el paso más lejano al que llegaron en la
+ventana: 1 vieron producto · 2 agregaron al carrito · 3 fueron a pagar
+(`BEGIN_CHECKOUT`) · 4 crearon pedido · 5 abrieron el pago · 6 compraron.
+
+- Quien llegó a un paso cuenta en los anteriores (quien compró por un enlace de
+  WhatsApp sin pasar por la ficha también «vio producto»), así cada caída es real
+  y nunca negativa. Un `PAYMENT_ERROR` deja a la persona en el paso 4.
+- «Crearon pedido» y «compraron» salen también de `Order`, unido al visitante
+  por `Order.webVisitorId = WebVisitor.anonId`: compra = `paymentStatus =
+  APPROVED` con `paidAt` en la ventana. Cubre a quien pagó y no volvió a la
+  página de respuesta.
+- La ventana se recorta a la fecha del primer evento explícito
+  (`findFirstFunnelEventAt`) para no comparar pasos medidos con pasos que todavía
+  no existían; el panel lo avisa.
+- El mismo embudo por `utm_campaign` (con fuente y medio), por `utm_term`
+  (conjunto) y por `utm_content` (anuncio), según la UTM de primer toque del
+  visitante. Además: productos agregados a la bolsa que esa persona no compró,
+  errores de pago por motivo (siempre los últimos 7 días) y el estado con que se
+  vuelve de la pasarela.
+
+##### Carritos abandonados — `/admin/analitica/carritos-abandonados`
+Solo Super Admin (`requireAdmin()` sin área, y el proxy la bloquea a los
+operadores). `checkout-recovery.service.ts` lista los pedidos sin pago
+aprobado (pendientes, rechazados, fallidos, vencidos) de la ventana, hasta 200,
+con fecha, nombre, teléfono, productos, total, estado del pago, UTM congeladas
+del pedido y un enlace `https://wa.me/57<celular>` con un mensaje corto. Marca
+«Ya compró» si la misma persona (teléfono o correo) pagó otro pedido después.
+Debajo, sin datos personales: cuántas personas abrieron el checkout con
+productos y no crearon pedido, por campaña.
 
 #### Feed de catálogo para Meta — `GET /api/meta/catalogo`
 Devuelve el catálogo en RSS 2.0 con el namespace `g:` que Meta espera. Se pega
@@ -551,6 +612,9 @@ sin duplicar llamadas en los componentes.
 - `purchase` lleva `transaction_id` = id del pedido, el mismo `eventId` que deduplica con
   la API de Conversiones de Meta. Así Google no cuenta dos veces una recarga de la página de éxito.
 - Antes de cada evento se empuja `{ ecommerce: null }`.
+- Con la opción `firstParty`, el mismo `trackMetaEvent` manda también el evento a la
+  analítica propia (`add_to_cart`, `begin_checkout`): un solo punto de disparo para Meta,
+  Google y la medición propia. Esa parte sale una sola vez y sin depender del consentimiento.
 
 **Dentro de GTM** (se publica desde tagmanager.google.com, sin desplegar la tienda):
 - Etiqueta de Google `G-CB8YLTH0E4` en todas las páginas. Las vistas de las navegaciones

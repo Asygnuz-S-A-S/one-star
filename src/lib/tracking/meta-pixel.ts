@@ -11,7 +11,9 @@
  */
 
 import { getCookieConsent } from "@/lib/cookies/consent"
+import type { FunnelEventPayload } from "@/lib/analytics/funnel-events"
 import { pushGoogleEcommerceEvent } from "./google-datalayer"
+import { trackFirstPartyEvent } from "./first-party"
 
 export type MetaStandardEvent =
   | "PageView"
@@ -43,6 +45,14 @@ export interface MetaEventOptions {
    * deduplique (mismo event_name + event_id). Para Purchase usamos el id del pedido.
    */
   eventId?: string
+  /**
+   * El mismo momento, en la analítica propia (`/api/track`): AddToCart →
+   * `add_to_cart`, InitiateCheckout → `begin_checkout`. Va por aquí para que
+   * Meta, Google y la medición propia salgan del mismo punto. A diferencia del
+   * píxel, se envía con o sin consentimiento (no lleva datos personales ni
+   * identificadores de anuncios) y nunca se encola: sale una sola vez.
+   */
+  firstParty?: FunnelEventPayload
 }
 
 export const META_CURRENCY = "COP"
@@ -146,6 +156,9 @@ export function trackMetaEvent(
   params: MetaEventParams = {},
   options: MetaEventOptions = {},
 ): boolean {
+  if (options.firstParty) {
+    trackFirstPartyEvent(options.firstParty.event, options.firstParty.data)
+  }
   pushGoogleEcommerceEvent(event, params, options)
 
   if (isMetaPixelLoaded()) {

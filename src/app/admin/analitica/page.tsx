@@ -9,6 +9,17 @@ import {
   type CampaignRoasRow,
 } from "@/server/services/web-analytics.service"
 import SyncAdSpendButton from "@/components/admin/SyncAdSpendButton"
+import {
+  dinero,
+  formatoFechaHora,
+  numero,
+  Panel,
+  SelectorVentana,
+  Tabla,
+  Tarjeta,
+  Vacio,
+} from "@/components/admin/analytics/AnalyticsUi"
+import { PanelesEmbudo } from "@/components/admin/analytics/FunnelPanels"
 
 export const metadata: Metadata = {
   title: "Analítica | Admin One Star",
@@ -16,94 +27,16 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic"
 
-const numero = new Intl.NumberFormat("es-CO")
-
 const ETIQUETA_VENTANA: Record<number, string> = {
   1: "Hoy",
   7: "7 días",
   30: "30 días",
 }
 
-function Tarjeta({ titulo, valor, pie }: { titulo: string; valor: string; pie?: string }) {
-  return (
-    <div className="rounded-store-sm border border-black/10 bg-white p-4 dark:border-white/10 dark:bg-white/5">
-      <p className="font-montserrat text-xs uppercase tracking-widest text-[#4A4A4A] dark:text-white/60">
-        {titulo}
-      </p>
-      <p className="mt-2 font-barlow text-3xl font-extrabold text-[#1C1C1C] dark:text-white">{valor}</p>
-      {pie && <p className="mt-1 font-montserrat text-xs text-[#4A4A4A] dark:text-white/60">{pie}</p>}
-    </div>
-  )
-}
-
-function Panel({
-  titulo,
-  descripcion,
-  children,
-}: {
-  titulo: string
-  descripcion?: string
-  children: React.ReactNode
-}) {
-  return (
-    <section className="rounded-store-sm border border-black/10 bg-white p-4 dark:border-white/10 dark:bg-white/5">
-      <h2 className="font-barlow text-sm font-bold uppercase tracking-widest text-[#1C1C1C] dark:text-white">
-        {titulo}
-      </h2>
-      {descripcion && (
-        <p className="mt-1 font-montserrat text-xs text-[#4A4A4A] dark:text-white/60">{descripcion}</p>
-      )}
-      <div className="mt-3">{children}</div>
-    </section>
-  )
-}
-
-function Vacio({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="py-6 text-center font-montserrat text-sm text-[#4A4A4A] dark:text-white/50">{children}</p>
-  )
-}
-
-function Tabla({ filas }: { filas: { clave: string; etiqueta: React.ReactNode; valor: string }[] }) {
-  return (
-    <ul className="divide-y divide-black/5 dark:divide-white/10">
-      {filas.map((fila) => (
-        <li key={fila.clave} className="flex items-center justify-between gap-3 py-2">
-          <span className="min-w-0 truncate font-montserrat text-sm text-[#1C1C1C] dark:text-white/90">
-            {fila.etiqueta}
-          </span>
-          <span className="shrink-0 font-barlow text-sm font-bold text-[#1C1C1C] dark:text-white">
-            {fila.valor}
-          </span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 const formatoRoas = new Intl.NumberFormat("es-CO", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 })
-
-const formatoFechaHora = new Intl.DateTimeFormat("es-CO", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "America/Bogota",
-})
-
-/** Pesos sin decimales; otra moneda (la cuenta de Meta puede no estar en COP) con dos. */
-function dinero(valor: number, moneda = "COP"): string {
-  try {
-    return new Intl.NumberFormat("es-CO", {
-      style: "currency",
-      currency: moneda,
-      maximumFractionDigits: moneda === "COP" ? 0 : 2,
-    }).format(valor)
-  } catch {
-    return `${numero.format(valor)} ${moneda}`
-  }
-}
 
 function roasTexto(roas: number | null): string {
   return roas === null ? "—" : `${formatoRoas.format(roas)}x`
@@ -280,21 +213,20 @@ export default async function AdminAnaliticaPage({ searchParams }: PageProps) {
             Medición propia, sin terceros. No se guarda IP ni user-agent completo.
           </p>
         </div>
-        <nav className="flex gap-1 rounded-full border border-black/10 p-1 dark:border-white/10">
-          {ANALYTICS_WINDOWS.map((dias) => (
-            <Link
-              key={dias}
-              href={`/admin/analitica?dias=${dias}`}
-              className={`rounded-full px-3 py-1 font-barlow text-xs font-bold uppercase tracking-widest transition ${
-                dias === ventana
-                  ? "bg-[#1C1C1C] text-white dark:bg-white dark:text-black"
-                  : "text-[#4A4A4A] hover:bg-black/5 dark:text-white/60 dark:hover:bg-white/10"
-              }`}
-            >
-              {ETIQUETA_VENTANA[dias]}
-            </Link>
-          ))}
-        </nav>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/analitica/carritos-abandonados"
+            className="rounded-full border border-black/10 px-3 py-1.5 font-barlow text-xs font-bold uppercase tracking-widest text-[#1C1C1C] transition hover:bg-black/5 dark:border-white/10 dark:text-white dark:hover:bg-white/10"
+          >
+            Carritos abandonados →
+          </Link>
+          <SelectorVentana
+            ruta="/admin/analitica"
+            ventanas={ANALYTICS_WINDOWS}
+            actual={ventana}
+            etiquetas={ETIQUETA_VENTANA}
+          />
+        </div>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -308,95 +240,7 @@ export default async function AdminAnaliticaPage({ searchParams }: PageProps) {
         />
       </div>
 
-      <Panel
-        titulo="Embudo"
-        descripcion="Personas distintas que llegaron a cada paso dentro de la ventana elegida."
-      >
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Tarjeta titulo="Vieron producto" valor={numero.format(funnel.productViewers)} />
-          <Tarjeta
-            titulo="Fueron a pagar"
-            valor={numero.format(funnel.checkoutStarters)}
-            pie={`${funnel.viewToCheckout}% de quienes vieron`}
-          />
-          <Tarjeta
-            titulo="Compraron"
-            valor={numero.format(funnel.buyers)}
-            pie={`${funnel.checkoutToPurchase}% de quienes fueron a pagar · ${funnel.viewToPurchase}% del total`}
-          />
-        </div>
-      </Panel>
-
-      <Panel
-        titulo="Campañas (UTM)"
-        descripcion="Rendimiento por utm_campaign dentro de la ventana: personas que entraron por cada campaña y cuántas llegaron a ver producto, checkout y compra."
-      >
-        {datos.utmCampaigns.length === 0 ? (
-          <Vacio>
-            Todavía no hay visitas con utm_campaign en esta ventana. Agrega{" "}
-            <code className="rounded bg-black/5 px-1.5 py-0.5 text-xs dark:bg-white/10">
-              ?utm_source=...&amp;utm_medium=...&amp;utm_campaign=...
-            </code>{" "}
-            en los enlaces de tus campañas.
-          </Vacio>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[600px] text-left">
-              <thead>
-                <tr className="border-b border-black/10 font-montserrat text-[11px] uppercase tracking-wider text-[#4A4A4A] dark:border-white/10 dark:text-white/60">
-                  <th className="py-2 pr-4 font-semibold">Campaña</th>
-                  <th className="px-3 py-2 text-right font-semibold">Visitantes</th>
-                  <th className="px-3 py-2 text-right font-semibold">Vieron producto</th>
-                  <th className="px-3 py-2 text-right font-semibold">Checkout</th>
-                  <th className="px-3 py-2 text-right font-semibold">Compras</th>
-                  <th className="py-2 pl-3 text-right font-semibold">Conversión</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-black/5 font-montserrat text-sm dark:divide-white/10">
-                {datos.utmCampaigns.map((fila) => {
-                  const origen = [fila.source, fila.medium].filter(Boolean).join(" · ")
-                  return (
-                    <tr key={`${fila.campaign}:${fila.source ?? ""}:${fila.medium ?? ""}`}>
-                      <td className="py-2.5 pr-4">
-                        <p className="font-semibold text-[#1C1C1C] dark:text-white">{fila.campaign}</p>
-                        {origen && (
-                          <p className="text-xs text-[#4A4A4A] dark:text-white/60">{origen}</p>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-barlow font-bold text-[#1C1C1C] dark:text-white">
-                        {numero.format(fila.visitors)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-[#4A4A4A] dark:text-white/80">
-                        {numero.format(fila.productViewers)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-[#4A4A4A] dark:text-white/80">
-                        {numero.format(fila.checkoutStarters)}
-                        <span className="ml-1 text-xs text-[#4A4A4A]/70 dark:text-white/50">
-                          ({fila.visitToCheckout}%)
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-barlow font-bold text-[#1C1C1C] dark:text-white">
-                        {numero.format(fila.buyers)}
-                      </td>
-                      <td className="py-2.5 pl-3 text-right">
-                        <span
-                          className={`inline-block rounded-full px-2 py-0.5 font-barlow text-xs font-bold ${
-                            fila.buyers > 0
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-black/5 text-[#4A4A4A] dark:bg-white/10 dark:text-white/60"
-                          }`}
-                        >
-                          {fila.visitToPurchase}%
-                        </span>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
+      <PanelesEmbudo reporte={funnel} />
 
       <Panel
         titulo="Inversión y ROAS por campaña (Meta)"
@@ -501,11 +345,6 @@ export default async function AdminAnaliticaPage({ searchParams }: PageProps) {
           )}
         </Panel>
       </div>
-
-      <p className="font-montserrat text-xs text-[#4A4A4A] dark:text-white/50">
-        Nota: &quot;Añadir al carrito&quot; todavía no se registra en la medición propia — el evento se
-        clasifica por ruta y agregar al carrito no cambia la URL. Para el píxel de Meta sí se envía.
-      </p>
     </div>
   )
 }
