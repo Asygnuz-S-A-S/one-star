@@ -57,16 +57,19 @@ export default function QuickAddButton({ id, slug, name, brand, imageUrl, price,
         value: effectivePrice,
         currency: META_CURRENCY,
       },
-      {
-        firstParty: {
-          event: "add_to_cart",
-          data: cartLineEventData(
-            { slug: slug ?? "", productId: id, size: variant.size, color: variant.color, price: effectivePrice },
-            1,
-            "compra_rapida",
-          ),
-        },
-      },
+      // Sin slug no hay forma de identificar el producto en la medición propia: no se manda.
+      slug
+        ? {
+            firstParty: {
+              event: "add_to_cart",
+              data: cartLineEventData(
+                { slug, productId: id, size: variant.size, color: variant.color, price: effectivePrice },
+                1,
+                "compra_rapida",
+              ),
+            },
+          }
+        : {},
     )
     setVariants(null)
     openCart()

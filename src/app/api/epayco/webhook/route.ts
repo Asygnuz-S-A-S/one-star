@@ -12,7 +12,7 @@ import {
   type ParsedEpaycoNotification,
 } from "@/server/services/epayco.service"
 import { linkOrderToLead } from "@/server/services/lead.service"
-import { applyPaymentNotification } from "@/server/services/payment.service"
+import { applyWebhookPaymentNotification } from "@/server/services/payment.service"
 
 /**
  * POST /api/epayco/webhook
@@ -27,7 +27,10 @@ import { applyPaymentNotification } from "@/server/services/payment.service"
  * SEGURIDAD:
  * - Fail-closed: sin credenciales configuradas NO se procesa nada. Solo se
  *   permite operar sin firma en desarrollo con NEXT_PUBLIC_EPAYCO_TEST=true.
- * - La firma se verifica igual sin importar el formato del cuerpo.
+ * - La firma se verifica igual sin importar el formato del cuerpo. Como no
+ *   cubre la factura, el estado ni la marca de pruebas, un pago aprobado se
+ *   confirma con ePayco antes de marcar el pedido (payment.service); si
+ *   ePayco o el historial de la referencia lo contradicen, responde 409.
  * - El monto reportado (x_amount) debe coincidir con el total del pedido
  *   antes de marcarlo como PAID (ver payment.service).
  * - El registro solo lleva el tipo de contenido, el formato y los NOMBRES de los
@@ -113,7 +116,9 @@ async function handleNotification(
     describeNotification(notification, contentType, method, payload),
   )
 
-  const result = await applyPaymentNotification({
+  // La firma no cubre factura, estado ni marca de pruebas: el servicio confirma
+  // con ePayco antes de marcar pagado (ver applyWebhookPaymentNotification).
+  const result = await applyWebhookPaymentNotification({
     orderId: payload.x_invoice,
     refPayco: payload.x_ref_payco,
     amount: payload.x_amount,
@@ -123,6 +128,10 @@ async function handleNotification(
 
   if (result.outcome === "order_not_found") {
     return NextResponse.json({ error: "Order not found" }, { status: 404 })
+  }
+
+  if (result.outcome === "verification_failed") {
+    return NextResponse.json({ error: "Notification rejected" }, { status: 409 })
   }
 
   if (result.outcome === "paid" || result.outcome === "already_paid") {

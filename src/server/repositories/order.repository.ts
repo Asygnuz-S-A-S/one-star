@@ -420,6 +420,19 @@ export async function updateOrderPaymentReference(id: string, paymentReference: 
   return prisma.order.update({ where: { id }, data: { paymentReference } })
 }
 
+/**
+ * Pedidos que ya tienen guardada esta referencia de la pasarela. Una referencia
+ * (`ref_payco`) es una transacción y pertenece a un solo pedido: el webhook la
+ * usa para no aceptar la misma transacción sobre otro pedido.
+ */
+export async function findOrdersByPaymentReference(paymentReference: string) {
+  return prisma.order.findMany({
+    where: { paymentReference },
+    select: { id: true, status: true, paymentStatus: true },
+    take: 5,
+  })
+}
+
 export async function updateOrderPaymentMethod(id: string, paymentMethod: string) {
   return prisma.order.update({ where: { id }, data: { paymentMethod } })
 }

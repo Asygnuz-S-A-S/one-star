@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/server/services/payment.service", () => ({
-  applyPaymentNotification: mocks.applyPaymentNotification,
+  applyWebhookPaymentNotification: mocks.applyPaymentNotification,
 }))
 
 vi.mock("@/server/services/lead.service", () => ({
@@ -132,6 +132,19 @@ describe("POST /api/epayco/webhook", () => {
     const response = await POST(request(epaycoForm()))
 
     expect(response.status).toBe(404)
+  })
+
+  it("responde 409 si el servicio no pudo confirmar la notificación con ePayco", async () => {
+    mocks.applyPaymentNotification.mockResolvedValue({
+      outcome: "verification_failed",
+      order: null,
+      verification: "rejected",
+    })
+
+    const response = await POST(request(epaycoForm()))
+
+    expect(response.status).toBe(409)
+    expect(mocks.linkOrderToLead).not.toHaveBeenCalled()
   })
 
   it("responde 200 en desenlaces que no deben reintentarse", async () => {

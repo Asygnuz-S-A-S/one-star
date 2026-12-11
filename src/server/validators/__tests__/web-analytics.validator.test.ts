@@ -34,6 +34,19 @@ describe("trackEventSchema", () => {
     expect(parsed.success).toBe(false)
   })
 
+  it("el slug de producto debe tener formato de slug, no texto libre", () => {
+    const line = (productSlug: string) =>
+      trackEventSchema.safeParse({ event: "add_to_cart", path: "/x", data: { productSlug, quantity: 1 } }).success
+
+    expect(line("vans-old-skool")).toBe(true)
+    expect(line("tarjeta-regalo-100000")).toBe(true)
+    expect(line("")).toBe(false)
+    expect(line("Vans Old Skool")).toBe(false)
+    expect(line("cliente@correo.com")).toBe(false)
+    expect(line("-vans")).toBe(false)
+    expect(line("a".repeat(201))).toBe(false)
+  })
+
   it("rechaza un evento desconocido", () => {
     expect(trackEventSchema.safeParse({ event: "login", path: "/", data: {} }).success).toBe(false)
   })

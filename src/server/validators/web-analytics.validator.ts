@@ -38,9 +38,19 @@ const idSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/)
 const shortText = (max: number) => z.string().trim().min(1).max(max)
 const money = z.number().nonnegative().max(1_000_000_000)
 
+/**
+ * Slug de producto: minúsculas, números y guiones (como las URLs de la tienda),
+ * no texto libre. Admite guiones repetidos porque `slugify` puede generarlos.
+ */
+const productSlugSchema = z
+  .string()
+  .trim()
+  .max(200)
+  .regex(/^[a-z0-9]+(?:-+[a-z0-9]+)*$/)
+
 const cartLineSchema = z
   .object({
-    productSlug: shortText(200),
+    productSlug: productSlugSchema,
     productId: idSchema.optional(),
     size: shortText(40).optional(),
     color: shortText(60).optional(),
