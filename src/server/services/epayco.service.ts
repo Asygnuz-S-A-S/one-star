@@ -56,6 +56,130 @@ export function parseEpaycoWebhookPayload(formData: FormDataLike): EpaycoWebhook
   }
 }
 
+// ---------------------------------------------------------------------------
+// Lectura del cuerpo de la notificación.
+//
+// El checkout clásico de ePayco manda la confirmación como formulario
+// (application/x-www-form-urlencoded). El checkout nuevo (v2, Davipay) puede
+// mandarla como JSON con los mismos campos x_*; antes el webhook solo leía
+// formularios y un JSON terminaba en 500, sin pedido pagado. Aquí se acepta
+// cualquiera de los formatos y se normaliza a la misma forma. La firma y el
+// monto se siguen verificando igual de estricto después.
+// ---------------------------------------------------------------------------
+
+export type EpaycoBodyFormat = "json" | "urlencoded" | "multipart" | "query" | "empty" | "unreadable"
+
+export interface ParsedEpaycoNotification {
+  format: EpaycoBodyFormat
+  fields: FormDataLike
+  /** Nombres de los campos recibidos (nunca los valores), para el registro. */
+  fieldNames: string[]
+}
+
+const MAX_LOGGED_FIELDS = 40
+
+function fieldsFromEntries(entries: Iterable<[string, unknown]>): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const [key, value] of entries) {
+    if (map.has(key)) continue
+    if (typeof value === "string") map.set(key, value)
+    else if (typeof value === "number" || typeof value === "boolean") map.set(key, String(value))
+  }
+  return map
+}
+
+function hasEpaycoFields(map: Map<string, string>): boolean {
+  for (const key of map.keys()) if (key.startsWith("x_")) return true
+  return false
+}
+
+/** JSON con los campos arriba, o envueltos en `data` (como responde la consulta de ePayco). */
+function fieldsFromJson(raw: string): Map<string, string> | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
+  const top = fieldsFromEntries(Object.entries(parsed))
+  if (hasEpaycoFields(top)) return top
+  const nested = (parsed as Record<string, unknown>).data
+  if (typeof nested === "object" && nested !== null && !Array.isArray(nested)) {
+    const inner = fieldsFromEntries(Object.entries(nested))
+    if (hasEpaycoFields(inner)) return inner
+  }
+  return top
+}
+
+async function fieldsFromMultipart(raw: string, contentType: string): Promise<Map<string, string> | null> {
+  try {
+    const form = await new Response(raw, { headers: { "content-type": contentType } }).formData()
+    return fieldsFromEntries(form.entries())
+  } catch {
+    return null
+  }
+}
+
+function asFormDataLike(map: Map<string, string>): FormDataLike {
+  return { get: (name: string) => map.get(name) ?? null }
+}
+
+/**
+ * Lee la notificación según su `Content-Type` (JSON, formulario o multipart).
+ * Sin tipo, prueba JSON y luego formulario. Si el cuerpo no trae ningún campo
+ * `x_*`, usa los de la URL (algunas integraciones los mandan en la query).
+ * Nunca lanza: si no entiende nada devuelve `unreadable` y campos vacíos.
+ */
+export async function parseEpaycoNotificationBody(input: {
+  contentType: string | null
+  body: string
+  query?: URLSearchParams | null
+}): Promise<ParsedEpaycoNotification> {
+  const contentType = (input.contentType ?? "").toLowerCase()
+  const raw = input.body ?? ""
+  const trimmed = raw.trim()
+
+  let format: EpaycoBodyFormat = "empty"
+  let map: Map<string, string> | null = null
+
+  if (trimmed.length > 0) {
+    if (contentType.includes("json")) {
+      format = "json"
+      map = fieldsFromJson(trimmed)
+    } else if (contentType.includes("multipart/form-data")) {
+      format = "multipart"
+      map = await fieldsFromMultipart(raw, input.contentType ?? "")
+    } else if (contentType.includes("x-www-form-urlencoded")) {
+      format = "urlencoded"
+      map = fieldsFromEntries(new URLSearchParams(trimmed).entries())
+    } else if (trimmed.startsWith("{")) {
+      // Sin Content-Type (o uno genérico como text/plain): se reconoce por la forma.
+      format = "json"
+      map = fieldsFromJson(trimmed)
+    } else if (trimmed.includes("=")) {
+      format = "urlencoded"
+      map = fieldsFromEntries(new URLSearchParams(trimmed).entries())
+    }
+    if (map === null) format = "unreadable"
+  }
+
+  if ((!map || !hasEpaycoFields(map)) && input.query) {
+    const fromQuery = fieldsFromEntries(input.query.entries())
+    if (hasEpaycoFields(fromQuery)) {
+      format = "query"
+      map = fromQuery
+    }
+  }
+
+  const fields = map ?? new Map<string, string>()
+  return {
+    format,
+    fields: asFormDataLike(fields),
+    fieldNames: [...fields.keys()].slice(0, MAX_LOGGED_FIELDS).map((name) => name.slice(0, 40)),
+  }
+}
+
 /**
  * Verifica la firma del webhook de ePayco.
  * Fórmula: SHA256(customerId^privateKey^ref_payco^transaction_id^amount^currency)

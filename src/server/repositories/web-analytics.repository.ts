@@ -1,5 +1,5 @@
 import "server-only"
-import type { Prisma, WebEventType } from "@prisma/client"
+import { Prisma, type WebEventType } from "@prisma/client"
 import { campaignWindow } from "@/lib/analytics/campaign-window"
 import { normalizeUtmValue } from "@/lib/analytics/utm"
 import { prisma } from "../db/prisma"
@@ -89,6 +89,8 @@ export interface CreateWebEventInput {
   brandSlug: string | null
   searchTerm: string | null
   filters: Prisma.InputJsonValue | undefined
+  /** Detalle de un evento explícito del embudo (ver `funnel-events.ts`). */
+  data?: Prisma.InputJsonValue
 }
 
 export async function createWebEvent(input: CreateWebEventInput) {
@@ -103,6 +105,7 @@ export async function createWebEvent(input: CreateWebEventInput) {
       brandSlug: input.brandSlug,
       searchTerm: input.searchTerm,
       ...(input.filters === undefined ? {} : { filters: input.filters }),
+      ...(input.data === undefined ? {} : { data: input.data }),
     },
     select: { id: true },
   })
@@ -174,9 +177,23 @@ function sinceDate(days: number): Date {
 export interface AnalyticsSummaryRow {
   visitors: number
   sessions: number
+  /** Páginas vistas: los eventos explícitos del embudo (bolsa, pago) no cuentan. */
   events: number
   productViews: number
 }
+
+/** Tipos que son una vista de página (clasificados por ruta). */
+const PAGE_VIEW_TYPES = [
+  "PAGE_VIEW",
+  "CATEGORY_VIEW",
+  "PRODUCT_VIEW",
+  "SEARCH",
+  "FILTER_APPLY",
+  "CHECKOUT_START",
+  "PURCHASE",
+] as const
+/** Lista fija de literales del enum (nunca viene del usuario). */
+const PAGE_VIEW_TYPES_SQL = Prisma.raw(PAGE_VIEW_TYPES.map((type) => `'${type}'`).join(", "))
 
 /** Totales de la ventana: personas, visitas y vistas. */
 export async function findAnalyticsSummary(days: number): Promise<AnalyticsSummaryRow> {
@@ -187,7 +204,7 @@ export async function findAnalyticsSummary(days: number): Promise<AnalyticsSumma
     SELECT
       count(DISTINCT "visitorId") AS visitors,
       count(DISTINCT "sessionId") AS sessions,
-      count(*) AS events,
+      count(*) FILTER (WHERE "type" IN (${PAGE_VIEW_TYPES_SQL})) AS events,
       count(*) FILTER (WHERE "type" = 'PRODUCT_VIEW') AS product_views
     FROM "WebEvent"
     WHERE "occurredAt" >= ${since}
@@ -198,33 +215,6 @@ export async function findAnalyticsSummary(days: number): Promise<AnalyticsSumma
     sessions: Number(row?.sessions ?? 0),
     events: Number(row?.events ?? 0),
     productViews: Number(row?.product_views ?? 0),
-  }
-}
-
-export interface FunnelRow {
-  productViewers: number
-  checkoutStarters: number
-  buyers: number
-}
-
-/** Embudo por personas (no por eventos): vieron -> fueron a pagar -> compraron. */
-export async function findFunnel(days: number): Promise<FunnelRow> {
-  const since = sinceDate(days)
-  const [row] = await prisma.$queryRaw<
-    { product_viewers: bigint; checkout_starters: bigint; buyers: bigint }[]
-  >`
-    SELECT
-      count(DISTINCT "visitorId") FILTER (WHERE "type" = 'PRODUCT_VIEW')    AS product_viewers,
-      count(DISTINCT "visitorId") FILTER (WHERE "type" = 'CHECKOUT_START')  AS checkout_starters,
-      count(DISTINCT "visitorId") FILTER (WHERE "type" = 'PURCHASE')        AS buyers
-    FROM "WebEvent"
-    WHERE "occurredAt" >= ${since}
-  `
-
-  return {
-    productViewers: Number(row?.product_viewers ?? 0),
-    checkoutStarters: Number(row?.checkout_starters ?? 0),
-    buyers: Number(row?.buyers ?? 0),
   }
 }
 
@@ -249,8 +239,10 @@ export async function findTopProducts(days: number, limit: number): Promise<TopP
 }
 
 /**
- * Personas que vieron un producto y nunca llegaron a comprar (en la ventana).
- * Es la lista accionable para retargeting.
+ * Personas que vieron un producto y no lo compraron (en la ventana).
+ * Es la lista accionable para retargeting. «Comprar» es un pedido con pago
+ * aprobado de ese visitante que incluye el producto: la vista de la página de
+ * respuesta no sirve, porque también la ve quien tuvo el pago rechazado.
  */
 export async function findProductsViewedNotPurchased(
   days: number,
@@ -264,10 +256,15 @@ export async function findProductsViewedNotPurchased(
       AND v."productSlug" IS NOT NULL
       AND v."occurredAt" >= ${since}
       AND NOT EXISTS (
-        SELECT 1 FROM "WebEvent" p
-        WHERE p."visitorId" = v."visitorId"
-          AND p."type" = 'PURCHASE'
-          AND p."occurredAt" >= ${since}
+        SELECT 1
+        FROM "WebVisitor" wv
+        INNER JOIN "Order" o ON o."webVisitorId" = wv."anonId"
+        INNER JOIN "OrderItem" oi ON oi."orderId" = o."id"
+        INNER JOIN "Product" p ON p."id" = oi."productId"
+        WHERE wv."id" = v."visitorId"
+          AND o."paymentStatus" = 'APPROVED'
+          AND o."paidAt" >= ${since}
+          AND p."slug" = v."productSlug"
       )
     GROUP BY v."productSlug"
     ORDER BY visits DESC
@@ -320,64 +317,6 @@ export async function findTrafficSources(days: number, limit: number): Promise<T
     source: row.source,
     medium: row.medium,
     visitors: Number(row.visitors),
-  }))
-}
-
-export interface UtmCampaignRow {
-  campaign: string
-  source: string | null
-  medium: string | null
-  visitors: number
-  productViewers: number
-  checkoutStarters: number
-  buyers: number
-}
-
-/**
- * Rendimiento por campaña UTM dentro de la ventana: personas activas que
- * tienen `utmCampaign`, con su embudo (vieron producto -> checkout -> compra).
- */
-export async function findUtmCampaignPerformance(
-  days: number,
-  limit: number,
-): Promise<UtmCampaignRow[]> {
-  const since = sinceDate(days)
-  const rows = await prisma.$queryRaw<
-    {
-      campaign: string
-      source: string | null
-      medium: string | null
-      visitors: bigint
-      product_viewers: bigint
-      checkout_starters: bigint
-      buyers: bigint
-    }[]
-  >`
-    SELECT
-      trim(v."utmCampaign") AS campaign,
-      NULLIF(trim(v."utmSource"), '') AS source,
-      NULLIF(trim(v."utmMedium"), '') AS medium,
-      count(DISTINCT e."visitorId") AS visitors,
-      count(DISTINCT e."visitorId") FILTER (WHERE e."type" = 'PRODUCT_VIEW') AS product_viewers,
-      count(DISTINCT e."visitorId") FILTER (WHERE e."type" = 'CHECKOUT_START') AS checkout_starters,
-      count(DISTINCT e."visitorId") FILTER (WHERE e."type" = 'PURCHASE') AS buyers
-    FROM "WebEvent" e
-    INNER JOIN "WebVisitor" v ON v."id" = e."visitorId"
-    WHERE e."occurredAt" >= ${since}
-      AND NULLIF(trim(v."utmCampaign"), '') IS NOT NULL
-    GROUP BY 1, 2, 3
-    ORDER BY buyers DESC, checkout_starters DESC, visitors DESC
-    LIMIT ${limit}
-  `
-
-  return rows.map((row) => ({
-    campaign: row.campaign,
-    source: row.source,
-    medium: row.medium,
-    visitors: Number(row.visitors),
-    productViewers: Number(row.product_viewers),
-    checkoutStarters: Number(row.checkout_starters),
-    buyers: Number(row.buyers),
   }))
 }
 

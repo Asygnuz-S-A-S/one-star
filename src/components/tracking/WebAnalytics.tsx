@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useRef } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
 import { COOKIE_CONSENT_EVENT } from "@/lib/cookies/consent"
+import { postTrackPayload } from "@/lib/tracking/first-party"
 
 /**
  * Analítica propia: manda cada vista a `/api/track`, en nuestro dominio.
@@ -11,8 +12,6 @@ import { COOKIE_CONSENT_EVENT } from "@/lib/cookies/consent"
  * la persona cambie de página: no frena la navegación ni pelea con el render.
  * El tipo de evento lo decide el servidor (ver `lib/analytics/web-events.ts`).
  */
-
-const TRACK_ENDPOINT = "/api/track"
 
 export function isAdminPath(pathname: string): boolean {
   return pathname === "/admin" || pathname.startsWith("/admin/")
@@ -42,23 +41,8 @@ export function sendHit(
   referrer: string,
   replay?: ConsentReplay,
 ): void {
-  const body = JSON.stringify({ path, query, referrer: referrer || null, ...replay })
-
-  try {
-    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      const blob = new Blob([body], { type: "application/json" })
-      if (navigator.sendBeacon(TRACK_ENDPOINT, blob)) return
-    }
-    // Reserva para navegadores sin sendBeacon o cuando la cola está llena.
-    void fetch(TRACK_ENDPOINT, {
-      method: "POST",
-      body,
-      headers: { "Content-Type": "application/json" },
-      keepalive: true,
-    }).catch(() => {})
-  } catch {
-    // Medir no puede romper la página.
-  }
+  // Medir no puede romper la página: postTrackPayload nunca lanza.
+  postTrackPayload(JSON.stringify({ path, query, referrer: referrer || null, ...replay }))
 }
 
 /**

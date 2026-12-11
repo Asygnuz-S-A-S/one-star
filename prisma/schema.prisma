@@ -980,9 +980,24 @@ enum WebEventType {
   PRODUCT_VIEW
   SEARCH
   FILTER_APPLY
+  /// Evento explícito: se agregó un producto a la bolsa (existía en el enum, pero nada lo escribía).
   ADD_TO_CART
+  /// Visita a la ruta /checkout (clasificada por ruta, con o sin productos en la bolsa).
   CHECKOUT_START
+  /// Visita a la página de respuesta del pago (por ruta: NO distingue aprobado de rechazado).
   PURCHASE
+  // ── Eventos explícitos del embudo: el navegador los manda con `event` ──
+  REMOVE_FROM_CART
+  /// Checkout abierto con productos en la bolsa.
+  BEGIN_CHECKOUT
+  /// El formulario del checkout creó el pedido.
+  ORDER_CREATED
+  /// Se abrió la pasarela (lightbox de ePayco o redirección a Addi).
+  PAYMENT_OPENED
+  /// La pasarela no cargó o no abrió; el motivo va en `data.reason`.
+  PAYMENT_ERROR
+  /// Volvió a la página de respuesta del pago; el estado va en `data.status`.
+  PAYMENT_RETURNED
 }
 
 /// Visitante anónimo, identificado por la cookie propia `os_vid`.
@@ -1035,6 +1050,9 @@ model WebEvent {
   searchTerm   String?
   /// Filtros aplicados: { talla: ["38"], color: ["negro"], precio_max: "200000" }
   filters      Json?
+  /// Detalle de los eventos explícitos del embudo (talla, precio, cantidad, id del
+  /// pedido, motivo del error, estado del pago). Nunca datos personales.
+  data         Json?
   occurredAt   DateTime     @default(now())
 
   @@index([visitorId, occurredAt])

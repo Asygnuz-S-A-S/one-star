@@ -5,6 +5,7 @@ import { useCartStore } from "@/store"
 import { sendChatMessageAction } from "@/server/actions/chat.actions"
 import { DEFAULT_CHAT_WELCOME } from "@/lib/storefront-copy"
 import { META_CURRENCY, trackMetaEvent } from "@/lib/tracking/meta-pixel"
+import { cartLineEventData } from "@/lib/analytics/funnel-events"
 import ChatMarkdown from "./ChatMarkdown"
 
 interface DisplayMessage {
@@ -82,17 +83,26 @@ export default function ChatWidget({ welcome = DEFAULT_CHAT_WELCOME }: { welcome
           })
           // El chat también agrega a la bolsa: sin esto, esas ventas no
           // aparecían como AddToCart en Meta.
-          trackMetaEvent("AddToCart", {
-            content_type: "product",
-            content_ids: [action.productId],
-            content_name: action.name,
-            contents: [
-              { id: action.productId, quantity: action.quantity, item_price: action.price },
-            ],
-            value: action.price * action.quantity,
-            currency: META_CURRENCY,
-            num_items: action.quantity,
-          })
+          trackMetaEvent(
+            "AddToCart",
+            {
+              content_type: "product",
+              content_ids: [action.productId],
+              content_name: action.name,
+              contents: [
+                { id: action.productId, quantity: action.quantity, item_price: action.price },
+              ],
+              value: action.price * action.quantity,
+              currency: META_CURRENCY,
+              num_items: action.quantity,
+            },
+            {
+              firstParty: {
+                event: "add_to_cart",
+                data: cartLineEventData(action, action.quantity, "chat"),
+              },
+            },
+          )
         }
       }
 

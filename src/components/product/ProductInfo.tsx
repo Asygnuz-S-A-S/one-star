@@ -13,6 +13,7 @@ import { formatCOP } from "@/lib/shop-utils"
 import { filterImagesByColor, getPrimaryImageUrl } from "@/lib/product-image"
 import { useCart } from "@/store"
 import { META_CURRENCY, trackMetaEvent } from "@/lib/tracking/meta-pixel"
+import { cartLineEventData } from "@/lib/analytics/funnel-events"
 import { useToast } from "@/hooks/useToast"
 import ToastContainer from "@/components/ui/ToastContainer"
 import { buildProductFamilyCardColorSummary } from "@/lib/product-card-colors"
@@ -199,14 +200,18 @@ export default function ProductInfo({
       variantId: cartItem.id,
       productName: cartItem.name,
     }).catch(() => {})
-    trackMetaEvent("AddToCart", {
-      content_type: "product",
-      content_ids: [cartItem.productId],
-      content_name: cartItem.name,
-      contents: [{ id: cartItem.productId, quantity: cartItem.quantity, item_price: cartItem.price }],
-      value: cartItem.price * cartItem.quantity,
-      currency: META_CURRENCY,
-    })
+    trackMetaEvent(
+      "AddToCart",
+      {
+        content_type: "product",
+        content_ids: [cartItem.productId],
+        content_name: cartItem.name,
+        contents: [{ id: cartItem.productId, quantity: cartItem.quantity, item_price: cartItem.price }],
+        value: cartItem.price * cartItem.quantity,
+        currency: META_CURRENCY,
+      },
+      { firstParty: { event: "add_to_cart", data: cartLineEventData(cartItem, cartItem.quantity, "ficha") } },
+    )
     // El drawer abierto ya confirma la acción; un aviso encima tapaba su botón de checkout en móvil.
     openCart()
     setJustAdded(true)
@@ -226,14 +231,18 @@ export default function ProductInfo({
       variantId: cartItem.id,
       productName: cartItem.name,
     }).catch(() => {})
-    trackMetaEvent("AddToCart", {
-      content_type: "product",
-      content_ids: [cartItem.productId],
-      content_name: cartItem.name,
-      contents: [{ id: cartItem.productId, quantity: cartItem.quantity, item_price: cartItem.price }],
-      value: cartItem.price * cartItem.quantity,
-      currency: META_CURRENCY,
-    })
+    trackMetaEvent(
+      "AddToCart",
+      {
+        content_type: "product",
+        content_ids: [cartItem.productId],
+        content_name: cartItem.name,
+        contents: [{ id: cartItem.productId, quantity: cartItem.quantity, item_price: cartItem.price }],
+        value: cartItem.price * cartItem.quantity,
+        currency: META_CURRENCY,
+      },
+      { firstParty: { event: "add_to_cart", data: cartLineEventData(cartItem, cartItem.quantity, "comprar_ahora") } },
+    )
     router.push("/checkout")
   }, [selectedSize, triggerShake, buildCartItem, addItem, router])
 

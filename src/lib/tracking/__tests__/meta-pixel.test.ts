@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const trackFirstPartyEvent = vi.hoisted(() => vi.fn())
+vi.mock("../first-party", () => ({ trackFirstPartyEvent }))
+
 import {
   buildMetaCommerceParams,
   clearPendingMetaEvents,
@@ -197,5 +201,53 @@ describe("buildMetaCommerceParams", () => {
       currency: "COP",
       num_items: 3,
     })
+  })
+})
+
+describe("trackMetaEvent y la medición propia", () => {
+  beforeEach(() => {
+    trackFirstPartyEvent.mockClear()
+  })
+
+  it("con `firstParty` manda el mismo momento a /api/track una sola vez", () => {
+    givenPixelLoaded()
+    const data = { productSlug: "vans-old-skool", size: "40", quantity: 1 }
+
+    trackMetaEvent("AddToCart", { content_ids: ["p-1"] }, { firstParty: { event: "add_to_cart", data } })
+
+    expect(trackFirstPartyEvent).toHaveBeenCalledTimes(1)
+    expect(trackFirstPartyEvent).toHaveBeenCalledWith("add_to_cart", data)
+    // A Meta no le llega nada de la medición propia.
+    expect(fbqCalls).toEqual([["track", "AddToCart", { content_ids: ["p-1"] }]])
+  })
+
+  it("sale aunque la persona haya rechazado las cookies (el píxel no)", () => {
+    givenBrowser(COOKIE_REJECTED)
+
+    const tracked = trackMetaEvent(
+      "InitiateCheckout",
+      { value: 1 },
+      { firstParty: { event: "begin_checkout", data: { items: 1, value: 1 } } },
+    )
+
+    expect(tracked).toBe(false)
+    expect(trackFirstPartyEvent).toHaveBeenCalledWith("begin_checkout", { items: 1, value: 1 })
+    expect(getPendingMetaEventCount()).toBe(0)
+  })
+
+  it("sin `firstParty` no manda nada a la medición propia", () => {
+    givenPixelLoaded()
+
+    trackMetaEvent("ViewContent", { content_ids: ["p-1"] })
+
+    expect(trackFirstPartyEvent).not.toHaveBeenCalled()
+  })
+
+  it("al encolar y entregar después no repite la medición propia", () => {
+    trackMetaEvent("AddToCart", {}, { firstParty: { event: "add_to_cart", data: { productSlug: "x", quantity: 1 } } })
+    givenPixelLoaded()
+    flushPendingMetaEvents()
+
+    expect(trackFirstPartyEvent).toHaveBeenCalledTimes(1)
   })
 })
