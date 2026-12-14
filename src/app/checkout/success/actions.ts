@@ -3,7 +3,11 @@
 import "server-only"
 import { headers } from "next/headers"
 import { auth } from "@/lib/auth"
-import { confirmPaymentByReference, type ReferencePaymentStatus } from "@/server/services/payment.service"
+import {
+  confirmMercadoPagoOrder,
+  confirmPaymentByReference,
+  type ReferencePaymentStatus,
+} from "@/server/services/payment.service"
 import { getOrderById, type OrderDTO } from "@/server/services/order.service"
 import { verifyGuestOrderSuccessToken } from "@/server/services/guest-order.service"
 
@@ -41,17 +45,21 @@ async function canViewOrder(
 }
 
 /**
- * Estado del pago para la página de respuesta de ePayco. Con `refPayco`
- * consulta a ePayco y aplica el resultado al pedido (mismo flujo que el
- * webhook); sin él, o si la consulta no responde, cae al estado guardado.
+ * Estado del pago para la página de respuesta. Con `refPayco` consulta a
+ * ePayco y con `mpOrderId` a Mercado Pago, y aplica el resultado al pedido
+ * (mismo flujo que el webhook); sin ellos, o si la consulta no responde, cae
+ * al estado guardado.
  * Los datos del pedido solo se devuelven a su dueño o a quien posea el token firmado.
  */
 export async function checkPaymentStatus(params: {
   refPayco?: string | null
   orderId?: string | null
   token?: string | null
+  /** Id de la order de Mercado Pago (`order_id` con que vuelve de Checkout Pro). */
+  mpOrderId?: string | null
 }): Promise<PaymentStatusResult> {
   const refPayco = params.refPayco?.trim() ?? ""
+  const mpOrderId = params.mpOrderId?.trim() ?? ""
   const orderId = params.orderId?.trim() ?? ""
   const rawToken = params.token?.trim() ?? ""
 
@@ -69,6 +77,10 @@ export async function checkPaymentStatus(params: {
 
   if (hasRef) {
     const result = await confirmPaymentByReference(refPayco, lookupId)
+    if (result.status !== "unknown" && result.order) confirmedOrderId = result.order.id
+  } else if (ID_PATTERN.test(mpOrderId) && lookupId) {
+    // Mercado Pago: la order se consulta a Mercado Pago y debe ser de este pedido.
+    const result = await confirmMercadoPagoOrder(mpOrderId, lookupId)
     if (result.status !== "unknown" && result.order) confirmedOrderId = result.order.id
   }
 
