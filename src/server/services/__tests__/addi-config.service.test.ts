@@ -146,7 +146,8 @@ describe("Addi Config Service", () => {
       status: 500,
     }) as unknown as typeof fetch
 
-    const result500 = await fetchAddiConfig(200000)
+    clearAddiConfigCacheForTesting()
+    const result500 = await fetchAddiConfig()
     expect(result500).toBeNull()
   })
 
@@ -159,5 +160,65 @@ describe("Addi Config Service", () => {
 
     const result = await getAddiWidgetEvaluation(250000)
     expect(result?.requestedAmount).toBe(250000)
+  })
+  it("consulta a Addi una sola vez para todos los precios (rango evaluado localmente)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => mockActiveResponse,
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+
+    const amounts = [189900, 349000, 499900, 30000, 4500000]
+    const results = await Promise.all(amounts.map((amount) => getAddiWidgetEvaluation(amount)))
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0][0])).toContain("requestedamount=100000")
+    expect(results.map((r) => r?.inRange)).toEqual([true, true, true, false, false])
+  })
+
+  it("guarda la falla y no vuelve a llamar a Addi en cada visita", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 })
+    global.fetch = fetchMock as unknown as typeof fetch
+
+    for (let i = 0; i < 20; i++) {
+      expect(await getAddiWidgetEvaluation(200000 + i)).toBeNull()
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("si Addi bloquea (403/429) espera 15 min antes de reintentar", async () => {
+    const start = Date.now()
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(start)
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 403 })
+      .mockResolvedValue({ ok: true, status: 200, json: async () => mockActiveResponse })
+    global.fetch = fetchMock as unknown as typeof fetch
+
+    expect(await fetchAddiConfig()).toBeNull()
+
+    nowSpy.mockReturnValue(start + 10 * 60 * 1000)
+    expect(await fetchAddiConfig()).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    nowSpy.mockReturnValue(start + 16 * 60 * 1000)
+    expect(await fetchAddiConfig()).toEqual(mockActiveResponse)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("una falla de red se reintenta después de 5 min", async () => {
+    const start = Date.now()
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(start)
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("ECONNRESET"))
+      .mockResolvedValue({ ok: true, status: 200, json: async () => mockActiveResponse })
+    global.fetch = fetchMock as unknown as typeof fetch
+
+    expect(await fetchAddiConfig()).toBeNull()
+    nowSpy.mockReturnValue(start + 6 * 60 * 1000)
+    expect(await fetchAddiConfig()).toEqual(mockActiveResponse)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
