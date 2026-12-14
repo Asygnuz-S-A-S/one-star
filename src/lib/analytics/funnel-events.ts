@@ -48,7 +48,7 @@ export const CART_SOURCES = [
 ] as const
 export type CartSource = (typeof CART_SOURCES)[number]
 
-export const PAYMENT_PROVIDERS = ["epayco", "addi"] as const
+export const PAYMENT_PROVIDERS = ["epayco", "addi", "mercadopago"] as const
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number]
 
 /** Motivos de error de pago. Lista cerrada: el panel los cuenta por motivo. */
@@ -58,6 +58,7 @@ export const PAYMENT_ERROR_REASONS = [
   "missing_public_key",
   "open_failed",
   "addi_start_failed",
+  "mercadopago_start_failed",
 ] as const
 export type PaymentErrorReason = (typeof PAYMENT_ERROR_REASONS)[number]
 
@@ -67,6 +68,7 @@ export const PAYMENT_ERROR_LABELS: Record<PaymentErrorReason, string> = {
   missing_public_key: "Falta la llave pública de ePayco",
   open_failed: "Falló al abrir la pasarela",
   addi_start_failed: "Addi no aceptó la solicitud",
+  mercadopago_start_failed: "Mercado Pago no creó el cobro",
 }
 
 /** Estado con que vuelve a la página de respuesta (lo confirma el servidor en esa página). */

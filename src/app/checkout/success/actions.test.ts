@@ -5,6 +5,7 @@ vi.mock("next/headers", () => ({ headers: vi.fn().mockResolvedValue(new Headers(
 
 const mocks = vi.hoisted(() => ({
   confirmPaymentByReference: vi.fn(),
+  confirmMercadoPagoOrder: vi.fn(),
   getOrderById: vi.fn(),
   getSession: vi.fn(),
   verifyGuestOrderSuccessToken: vi.fn(),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: mocks.getSession } } }))
 vi.mock("@/server/services/payment.service", () => ({
   confirmPaymentByReference: mocks.confirmPaymentByReference,
+  confirmMercadoPagoOrder: mocks.confirmMercadoPagoOrder,
 }))
 vi.mock("@/server/services/order.service", () => ({
   getOrderById: mocks.getOrderById,
@@ -123,5 +125,19 @@ describe("checkPaymentStatus", () => {
     const result = await checkPaymentStatus({ orderId: "order-xyz" })
 
     expect(result).toEqual({ status: "unknown", orderId: "order-xyz", total: null })
+  })
+
+  it("con Mercado Pago confirma la order contra el pedido de la URL", async () => {
+    mocks.confirmMercadoPagoOrder.mockResolvedValue({ status: "approved", order: { id: "order-1", total: 150000 } })
+    mocks.getOrderById.mockResolvedValue(ownOrder)
+    const result = await checkPaymentStatus({ orderId: "order-1", mpOrderId: "ORD01ABC" })
+    expect(mocks.confirmMercadoPagoOrder).toHaveBeenCalledWith("ORD01ABC", "order-1")
+    expect(mocks.confirmPaymentByReference).not.toHaveBeenCalled()
+    expect(result).toEqual({ status: "approved", orderId: "order-1", total: 150000 })
+  })
+
+  it("sin pedido en la URL no consulta Mercado Pago", async () => {
+    await checkPaymentStatus({ mpOrderId: "ORD01ABC" })
+    expect(mocks.confirmMercadoPagoOrder).not.toHaveBeenCalled()
   })
 })

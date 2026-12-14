@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   findOrdersByPaymentReference: vi.fn(),
   sendMetaPurchaseForOrder: vi.fn(),
   fetchEpaycoTransaction: vi.fn(),
+  fetchMercadoPagoOrder: vi.fn(),
   getUserByEmail: vi.fn(),
   createGuestAccountInviteToken: vi.fn(),
   sendGuestAccountInvitationEmail: vi.fn(),
@@ -46,10 +47,15 @@ vi.mock("@/server/services/epayco.service", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/server/services/epayco.service")>()
   return { ...original, fetchEpaycoTransaction: mocks.fetchEpaycoTransaction }
 })
+vi.mock("@/server/services/mercadopago-payment.service", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/server/services/mercadopago-payment.service")>()
+  return { ...original, fetchMercadoPagoOrder: mocks.fetchMercadoPagoOrder }
+})
 
 import {
   applyPaymentNotification,
   applyWebhookPaymentNotification,
+  confirmMercadoPagoOrder,
   confirmPaymentByReference,
 } from "../payment.service"
 
@@ -653,5 +659,53 @@ describe("applyWebhookPaymentNotification — lo que la firma no cubre", () => {
 
     expect(result.outcome).toBe("verification_failed")
     expect(mocks.closeOrderWithoutPayment).not.toHaveBeenCalled()
+  })
+})
+
+describe("confirmMercadoPagoOrder", () => {
+  const mpOrder = {
+    id: "ORD01ABC",
+    status: "processed",
+    statusDetail: "accredited",
+    externalReference: "order-1",
+    totalAmount: "150000.00",
+    totalPaidAmount: "150000.00",
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.findOrdersByPaymentReference.mockResolvedValue([])
+  })
+
+  it("consulta la order a Mercado Pago y marca el pedido como pagado", async () => {
+    mocks.fetchMercadoPagoOrder.mockResolvedValue(mpOrder)
+    mocks.getOrderById.mockResolvedValueOnce(pendingOrder).mockResolvedValue(paidOrder)
+    const result = await confirmMercadoPagoOrder("ORD01ABC", "order-1")
+    expect(result.status).toBe("approved")
+    expect(mocks.changeOrderStatus).toHaveBeenCalledWith("order-1", "PAID")
+    expect(mocks.updateOrderPaymentReference).toHaveBeenCalledWith("order-1", "ORD01ABC")
+  })
+
+  it("una order de otro pedido no se aplica", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.fetchMercadoPagoOrder.mockResolvedValue({ ...mpOrder, externalReference: "order-2" })
+    expect(await confirmMercadoPagoOrder("ORD01ABC", "order-1")).toEqual({ status: "unknown", order: null })
+    expect(mocks.getOrderById).not.toHaveBeenCalled()
+  })
+
+  it("si Mercado Pago no responde o la order no trae referencia, queda desconocido", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.fetchMercadoPagoOrder.mockResolvedValueOnce(null)
+    expect(await confirmMercadoPagoOrder("ORD01ABC")).toEqual({ status: "unknown", order: null })
+    mocks.fetchMercadoPagoOrder.mockResolvedValueOnce({ ...mpOrder, externalReference: "" })
+    expect(await confirmMercadoPagoOrder("ORD01ABC")).toEqual({ status: "unknown", order: null })
+  })
+
+  it("una order rechazada cierra el pedido", async () => {
+    mocks.fetchMercadoPagoOrder.mockResolvedValue({ ...mpOrder, status: "failed", totalPaidAmount: "0" })
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+    const result = await confirmMercadoPagoOrder("ORD01ABC", "order-1")
+    expect(result.status).toBe("rejected")
+    expect(mocks.closeOrderWithoutPayment).toHaveBeenCalledWith("order-1", "REJECTED")
   })
 })
