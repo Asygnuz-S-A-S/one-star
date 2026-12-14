@@ -328,7 +328,7 @@ El sistema de roles administrativos (`SUPER_ADMIN` y `INVENTORY_OPERATOR`) sigue
 
 | # | Área | Opciones |
 |---|---|---|
-| P1 | **Pasarela de pago** | ePayco vs MercadoPago — ambas mencionadas; definir SDK y webhook |
+| P1 | **Pasarela de pago** | Resuelto: ePayco es la pasarela principal; Mercado Pago (Checkout Pro sobre la API de Orders) y Addi (cuotas) son opciones adicionales. Ver «Integración con Mercado Pago» |
 | P2 | **Carga de imágenes** | ✅ Cloudinary — `POST /api/upload` acepta multipart y retorna `secure_url` |
 | P3 | **Email transaccional** | Resend vs SendGrid vs SMTP propio para confirmaciones de pedido |
 | P4 | **ERP concreto a conectar** | Arquitectura agnóstica ya construida. Definir qué ERP usar y activar su adaptador |
@@ -387,8 +387,8 @@ detalle en la columna JSON `WebEvent.data` (migración
 | `remove_from_cart` | `REMOVE_FROM_CART` | `cart.store` (`removeItem` y bajar cantidad): cajón, página del carrito, resumen del checkout. Vaciar la bolsa al pagar no cuenta | igual que arriba, con las unidades quitadas |
 | `begin_checkout` | `BEGIN_CHECKOUT` | Junto con `InitiateCheckout`: checkout con productos, una vez por visita | `items`, `value` |
 | `order_created` | `ORDER_CREATED` | El formulario del checkout creó el pedido | `orderId`, `total` |
-| `payment_opened` | `PAYMENT_OPENED` | `EpaycoButton` tras `handler.open()`; redirección a Addi | `orderId`, `provider` |
-| `payment_error` | `PAYMENT_ERROR` | No cargó `checkout.js`, `window.ePayco` no estaba, falta la llave, `open()` lanzó, Addi no aceptó | `orderId`, `provider`, `reason` (lista cerrada), `detail` (mensaje técnico de máx. 120 caracteres, sin correos ni números largos) |
+| `payment_opened` | `PAYMENT_OPENED` | `EpaycoButton` tras `handler.open()`; redirección a Addi o a Mercado Pago | `orderId`, `provider` |
+| `payment_error` | `PAYMENT_ERROR` | No cargó `checkout.js`, `window.ePayco` no estaba, falta la llave, `open()` lanzó, Addi no aceptó, Mercado Pago no creó el cobro | `orderId`, `provider`, `reason` (lista cerrada), `detail` (mensaje técnico de máx. 120 caracteres, sin correos ni números largos) |
 | `payment_returned` | `PAYMENT_RETURNED` | Página de respuesta, con el estado que confirmó el servidor | `status` (`approved`/`pending`/`rejected`/`unknown`), `orderId` |
 
 - **Privacidad y consentimiento:** las mismas reglas que una vista. No llevan
@@ -693,6 +693,11 @@ EPAYCO_PRIVATE_KEY=...              # Llave privada (solo servidor) para firmar 
 EPAYCO_CUSTOMER_ID=...              # ID del cliente en ePayco (p_cust_id_cliente)
 NEXT_PUBLIC_EPAYCO_TEST=true        # "true" en staging, "false" en producción
 
+# Mercado Pago (Checkout Pro sobre la API de Orders — opcional; sin token no se ofrece)
+MERCADOPAGO_ACCESS_TOKEN=APP_USR-... # Access Token (solo servidor). Pruebas en local, producción en el servidor
+MERCADOPAGO_WEBHOOK_SECRET=...       # "Firma secreta" de Configuración de Webhooks (evento Order). Sin ella el webhook responde 503
+MERCADOPAGO_MAX_INSTALLMENTS=12      # Opcional: máximo de cuotas con tarjeta (1 a 36)
+
 # Cloudinary (carga de imágenes de productos — ver src/app/api/upload/route.ts)
 CLOUDINARY_CLOUD_NAME=...        # Nombre del cloud (Dashboard > Settings)
 CLOUDINARY_API_KEY=...           # API Key
@@ -743,7 +748,6 @@ para ítems que traen `ivaVenta`; solo afecta a los que no lo traen. El precio
 siempre se redondea al peso más cercano.
 
 Variables pendientes de definir:
-- `MERCADOPAGO_ACCESS_TOKEN`
 - `RESEND_API_KEY` (o equivalente de email)
 - `GA4_MEASUREMENT_ID`
 
@@ -1017,3 +1021,14 @@ Basado en `MANUAL_MARCA.md` (rojo 10 % solo para acentos y CTA, grises 60 %, neg
   - `ADDI_ALLY_SLUG`: Slug del aliado comercial asignado por Addi (por defecto `onestar-ecommerce`). Solo para el widget.
   - Pago (`src/server/services/addi-payment.service.ts`): `ADDI_API_URL`, `ADDI_AUTH_URL`, `ADDI_AUDIENCE` (solo staging), `ADDI_CLIENT_ID`, `ADDI_CLIENT_SECRET`. Sin ellas el botón "Pagar a cuotas con Addi" responde error y no se llama a Addi.
   - Callback `POST /api/addi/callback`: `ADDI_CALLBACK_USER` y `ADDI_CALLBACK_PASSWORD` (Basic auth). Sin ellas responde 503. Reutiliza `applyPaymentNotification` (idempotente) y devuelve el mismo JSON recibido.
+
+## Integración con Mercado Pago (Checkout Pro, API de Orders)
+
+Se usa la API de Orders porque Mercado Pago marcó la de Preferencias como legado: sigue funcionando, pero las funciones nuevas solo salen en Orders.
+
+- **Disponibilidad:** `getMercadoPagoAvailabilityAction` devuelve `true` solo si existe `MERCADOPAGO_ACCESS_TOKEN`. Sin token, el checkout no muestra la opción ni el botón (falla cerrado).
+- **Inicio del pago** (`src/server/actions/mercadopago.actions.ts` → `src/server/services/mercadopago-payment.service.ts`): el pedido se crea como siempre (nace `epayco`). Si el cliente eligió Mercado Pago, `startMercadoPagoPaymentAction` valida dueño (cuenta o invitado con token firmado) y que el pedido siga `PENDING`, y crea la order con `POST https://api.mercadopago.com/v1/orders` (`type: online`, `processing_mode: manual`, `capture_mode: automatic_async`, `external_reference` = id del pedido, `X-Idempotency-Key` aleatorio). Los montos salen del pedido guardado, en pesos enteros; como la API exige que los ítems sumen `total_amount`, se detallan productos y envío y, si hay descuento, se manda una sola línea con el total. Solo si Mercado Pago responde con un `checkout_url` de un dominio `mercadopago.com(.xx)`, el pedido pasa a `paymentMethod = "mercadopago"`, se extiende la reserva de stock y el navegador se redirige.
+- **Regreso:** `config.online.success_url/failure_url/pending_url` apuntan a `/checkout/success?orderId=…&token=…&pasarela=mercadopago`. Mercado Pago añade `order_id`; `checkPaymentStatus` consulta esa order (`GET /v1/orders/{id}`), exige que su `external_reference` sea el pedido de la URL y la aplica con `applyPaymentNotification`, igual que ePayco con `ref_payco`.
+- **Webhook `POST /api/mercadopago/webhook`:** se configura en el panel (Configuración de Webhooks, evento «Order», URL `https://tiendaonestar.com/api/mercadopago/webhook`). Valida `x-signature` (`ts=…,v1=…`): HMAC-SHA256 en hex con `MERCADOPAGO_WEBHOOK_SECRET` sobre `id:<data.id en minúsculas>;request-id:<x-request-id>;ts:<ts>;` (las partes ausentes se omiten). Firma secreta ausente → 503; firma inválida → 401; eventos que no son `order` → 200 ignorado. Con firma válida no confía en el cuerpo: consulta la order a Mercado Pago (si no responde → 502 para que reintente) y aplica el resultado. Respuestas 2xx detienen los reintentos (cada 15 min).
+- **Estados:** `processed` → aprobado (se compara `total_paid_amount` contra el total del pedido); `failed` → rechazado (cierra el pedido); `canceled`/`expired` → ese intento murió y se libera la reserva, el pedido sigue abierto; `created`, `action_required`, `processing` → pendiente. `refunded`/`charged_back` no tocan el pedido y quedan registrados para revisión manual. El id de la order de Mercado Pago queda en `Order.paymentReference`.
+- **Pruebas:** con las credenciales de prueba y las tarjetas de prueba de Mercado Pago (titular `APRO` aprueba, `OTHE` rechaza). Si las credenciales de prueba no sirven para la API de Orders, se usa una cuenta de prueba vendedora con sus propias credenciales.

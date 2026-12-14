@@ -25,11 +25,13 @@ import { STOCK_RESERVATION_MINUTES } from "@/lib/stock-reservation"
 import OrderSummary, { type AppliedCoupon } from "@/components/checkout/OrderSummary"
 import EpaycoButton, { type EpaycoCheckoutData } from "@/components/checkout/EpaycoButton"
 import AddiPayButton from "@/components/checkout/AddiPayButton"
+import MercadoPagoPayButton from "@/components/checkout/MercadoPagoPayButton"
 import { useSession } from "@/lib/auth-client"
 import { captureAbandonedCartAction } from "@/server/actions/abandoned-cart.actions"
 import { trackLeadCheckoutStageAction } from "@/server/actions/lead-stage.actions"
 import { validateCouponAction } from "@/server/actions/coupon.actions"
 import { getAddiWidgetEvaluationAction, startAddiPaymentAction } from "@/server/actions/addi.actions"
+import { getMercadoPagoAvailabilityAction, startMercadoPagoPaymentAction } from "@/server/actions/mercadopago.actions"
 import { abandonCheckoutOrder, createOrder, getCustomerCheckoutProfile, getPickupStoresAction, resolveCheckoutVariantAction } from "./actions"
 
 const sectionVariants = {
@@ -301,7 +303,9 @@ function CheckoutForm({
   const [values, setValues] = useState<FormValues>(INITIAL_FORM_VALUES)
   const [pickupStores, setPickupStores] = useState<PickupStore[]>([])
   const [pickupStoreId, setPickupStoreId] = useState("")
-  const [paymentMethod, setPaymentMethod] = useState<"epayco" | "addi">("epayco")
+  const [paymentMethod, setPaymentMethod] = useState<"epayco" | "addi" | "mercadopago">("epayco")
+  /** Mercado Pago solo aparece si el servidor tiene credenciales. */
+  const [mercadoPagoAvailable, setMercadoPagoAvailable] = useState(false)
   /** Rango de Addi para el total actual; null mientras no responde o si Addi no está activo. */
   const [addiRange, setAddiRange] = useState<{ inRange: boolean; minAmount: number; maxAmount: number } | null>(null)
 
@@ -398,8 +402,24 @@ function CheckoutForm({
       clearTimeout(timer)
     }
   }, [total])
+  useEffect(() => {
+    let cancelled = false
+    void getMercadoPagoAvailabilityAction()
+      .then((available) => {
+        if (!cancelled) setMercadoPagoAvailable(available)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const addiSelectable = Boolean(addiRange?.inRange)
-  const chosenPayment = paymentMethod === "addi" && addiSelectable ? "addi" : "epayco"
+  const chosenPayment =
+    paymentMethod === "addi" && addiSelectable
+      ? "addi"
+      : paymentMethod === "mercadopago" && mercadoPagoAvailable
+        ? "mercadopago"
+        : "epayco"
 
   // Captura del carrito abandonado: cuando hay email válido e ítems, se guarda
   // (con debounce) para que el admin pueda recuperarlo si la compra no se
@@ -491,7 +511,7 @@ function CheckoutForm({
       postalCode: isPickup ? undefined : values.postalCode || undefined,
       shippingMethod: isPickup ? "pickup" : values.shippingMethod === "pickup" ? "standard" : values.shippingMethod,
       pickupStoreId: isPickup ? pickupStoreId : undefined,
-      // El pedido nace como ePayco; startAddiPaymentAction lo cambia a "addi" solo si Addi acepta la solicitud.
+      // El pedido nace como ePayco; startAddiPaymentAction / startMercadoPagoPaymentAction lo cambian solo si la pasarela acepta.
       paymentMethod: "epayco",
       couponCode: appliedCoupon?.code,
       termsAccepted: true,
@@ -534,6 +554,27 @@ function CheckoutForm({
       })
       setSubmitting(false)
       setServerError(addi?.error ?? "No pudimos conectar con Addi. Puedes pagar con ePayco.")
+      setEpaycoData(result.epaycoData)
+      return
+    }
+
+    if (result.success && result.epaycoData && chosenPayment === "mercadopago") {
+      // Con Mercado Pago elegido se va directo a su checkout; si falla, queda la pantalla de pago.
+      clearCheckoutDraft(getCheckoutSessionStorage())
+      const mp = await startMercadoPagoPaymentAction({ orderId: result.epaycoData.orderId, guestToken: result.epaycoData.guestToken }).catch(() => null)
+      if (mp?.success) {
+        trackFirstPartyEvent("payment_opened", { orderId: result.epaycoData.orderId, provider: "mercadopago" })
+        window.location.assign(mp.redirectUrl)
+        return
+      }
+      trackFirstPartyEvent("payment_error", {
+        orderId: result.epaycoData.orderId,
+        provider: "mercadopago",
+        reason: "mercadopago_start_failed",
+        detail: scrubErrorDetail(mp?.error),
+      })
+      setSubmitting(false)
+      setServerError(mp?.error ?? "No pudimos conectar con Mercado Pago. Puedes pagar con ePayco.")
       setEpaycoData(result.epaycoData)
       return
     }
@@ -592,6 +633,10 @@ function CheckoutForm({
             <AddiPayButton
               orderId={epaycoData.orderId}
               amount={epaycoData.amount}
+              guestToken={epaycoData.guestToken}
+            />
+            <MercadoPagoPayButton
+              orderId={epaycoData.orderId}
               guestToken={epaycoData.guestToken}
             />
 
@@ -908,6 +953,17 @@ function CheckoutForm({
                       <span className="block font-montserrat text-xs text-[#4A4A4A]">Tarjeta crédito/débito · PSE · Efectivo</span>
                     </span>
                   </label>
+                  {mercadoPagoAvailable && (
+                    <label className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
+                      chosenPayment === "mercadopago" ? "border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
+                      <input type="radio" name="paymentMethod" value="mercadopago" checked={chosenPayment === "mercadopago"}
+                        onChange={() => setPaymentMethod("mercadopago")} className="h-5 w-5 shrink-0 accent-[#E31C23]" />
+                      <span>
+                        <span className="block font-montserrat text-sm font-semibold text-[#1C1C1C]">Mercado Pago</span>
+                        <span className="block font-montserrat text-xs text-[#4A4A4A]">Paga con tarjeta o con tu cuenta de Mercado Pago</span>
+                      </span>
+                    </label>
+                  )}
                   {addiRange && (
                     <label className={`flex min-h-16 items-center gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
                       !addiSelectable ? "cursor-not-allowed border-[#ECECEA] opacity-60" : chosenPayment === "addi" ? "cursor-pointer border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "cursor-pointer border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
@@ -925,7 +981,9 @@ function CheckoutForm({
                 <p className="font-montserrat text-xs text-[#4A4A4A] mt-3">
                   {chosenPayment === "addi"
                     ? "Al confirmar tus datos te llevamos a Addi para completar tu solicitud."
-                    : "Al confirmar tus datos se abrirá el portal seguro de ePayco para completar el pago."}
+                    : chosenPayment === "mercadopago"
+                      ? "Al confirmar tus datos te llevamos a Mercado Pago para completar el pago."
+                      : "Al confirmar tus datos se abrirá el portal seguro de ePayco para completar el pago."}
                 </p>
               </motion.section>
 

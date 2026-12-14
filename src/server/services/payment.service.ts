@@ -1,5 +1,6 @@
 import "server-only"
 import { EpaycoStatus, fetchEpaycoTransaction } from "./epayco.service"
+import { fetchMercadoPagoOrder, mercadoPagoOrderToNotification } from "./mercadopago-payment.service"
 import {
   changeOrderStatus,
   closeOrderWithoutPayment,
@@ -372,6 +373,38 @@ export async function confirmPaymentByReference(
     testRequest: transaction.testRequest,
   })
 
+  return {
+    status: outcomeToStatus(result.outcome),
+    order: result.order ? { id: result.order.id, total: result.order.total } : null,
+  }
+}
+
+/**
+ * Confirma un pago de Mercado Pago a partir del id de su order (lo trae el
+ * webhook o el retorno a la tienda). La order se consulta directo a Mercado
+ * Pago, que es la fuente de verdad, y se aplica al pedido igual que ePayco.
+ * Con `expectedOrderId` (retorno del navegador) la order debe ser de ese pedido.
+ */
+export async function confirmMercadoPagoOrder(
+  mpOrderId: string,
+  expectedOrderId?: string
+): Promise<ReferencePaymentResult> {
+  const mpOrder = await fetchMercadoPagoOrder(mpOrderId)
+  if (!mpOrder) return { status: "unknown", order: null }
+
+  const notification = mercadoPagoOrderToNotification(mpOrder)
+  if (!notification) {
+    console.error(`[payment] Order de Mercado Pago ${mpOrder.id} sin referencia de pedido válida`)
+    return { status: "unknown", order: null }
+  }
+  if (expectedOrderId && notification.orderId !== expectedOrderId) {
+    console.error(
+      `[payment] Order de Mercado Pago ${mpOrder.id} pertenece al pedido ${notification.orderId}, no a ${expectedOrderId}`
+    )
+    return { status: "unknown", order: null }
+  }
+
+  const result = await applyPaymentNotification(notification)
   return {
     status: outcomeToStatus(result.outcome),
     order: result.order ? { id: result.order.id, total: result.order.total } : null,

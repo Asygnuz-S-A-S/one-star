@@ -65,6 +65,9 @@ ADDI_ALLY_SLUG
 ADDI_API_URL, ADDI_AUTH_URL, ADDI_AUDIENCE     # pago con Addi (AUDIENCE solo en staging)
 ADDI_CLIENT_ID, ADDI_CLIENT_SECRET            # credenciales de operación
 ADDI_CALLBACK_USER, ADDI_CALLBACK_PASSWORD    # credenciales de notificación (callback)
+MERCADOPAGO_ACCESS_TOKEN                      # Mercado Pago Checkout Pro: sin ella no aparece la opción en el checkout
+MERCADOPAGO_WEBHOOK_SECRET                    # clave secreta del webhook (evento "Order"); sin ella /api/mercadopago/webhook responde 503
+MERCADOPAGO_MAX_INSTALLMENTS                  # opcional, tope de cuotas 1..36
 ENVIA_API_URL, ENVIA_API_TOKEN, ENVIA_TRACKING_URL_TEMPLATE
 LOGGRO_IVA_RATE
 ```
