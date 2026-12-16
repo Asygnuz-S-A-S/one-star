@@ -31,6 +31,9 @@ export interface StoreSettingsPatch {
   chatEnabled?: boolean
   chatWelcome?: string | null
   whatsappBotEnabled?: boolean
+  paymentEpaycoEnabled?: boolean
+  paymentMercadoPagoEnabled?: boolean
+  paymentAddiEnabled?: boolean
   giftCardMinAmount?: number
   giftCardMaxAmount?: number
   giftCardValidityMonths?: number
@@ -77,6 +80,23 @@ export async function getWhatsappBotEnabledRecord(): Promise<boolean> {
     select: { whatsappBotEnabled: true },
   })
   return row?.whatsappBotEnabled ?? true
+}
+
+/** Interruptores de las pasarelas de pago (todas encendidas si aún no existe fila). */
+export async function getPaymentGatewaySwitchesRecord(): Promise<{
+  paymentEpaycoEnabled: boolean
+  paymentMercadoPagoEnabled: boolean
+  paymentAddiEnabled: boolean
+}> {
+  const row = await prisma.storeSettings.findUnique({
+    where: { id: STORE_SETTINGS_ID },
+    select: { paymentEpaycoEnabled: true, paymentMercadoPagoEnabled: true, paymentAddiEnabled: true },
+  })
+  return {
+    paymentEpaycoEnabled: row?.paymentEpaycoEnabled ?? true,
+    paymentMercadoPagoEnabled: row?.paymentMercadoPagoEnabled ?? true,
+    paymentAddiEnabled: row?.paymentAddiEnabled ?? true,
+  }
 }
 
 export async function updateStoreSettingsRecord(patch: StoreSettingsPatch) {

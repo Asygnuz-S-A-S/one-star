@@ -38,7 +38,7 @@ export default function SiteContentManager({
 
   const [paymentTitle, setPaymentTitle] = useState(paymentPromise?.title ?? "Pago 100% seguro")
   const [paymentText, setPaymentText] = useState(
-    paymentPromise?.text ?? "Pagas en ePayco, una pasarela certificada: no guardamos tus datos de pago."
+    paymentPromise?.text ?? "Pagas en una pasarela certificada: no guardamos tus datos de pago."
   )
 
   const [supportTitle, setSupportTitle] = useState(supportPromise?.title ?? "Te asesoramos por WhatsApp")

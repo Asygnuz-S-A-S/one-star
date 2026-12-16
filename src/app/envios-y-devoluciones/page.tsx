@@ -16,7 +16,8 @@ export default async function EnviosYDevolucionesPage() {
   const [rates, company, info] = await Promise.all([getShippingRates(), getLegalCompany(), getPublicStoreInfo()])
   // Lo que se llene en Configuración manda; si está vacío, los canales que One Star confirmó.
   const canalContacto = company.contactEmail?.trim() || STORE_CONTACT_FALLBACK.email
-  const whatsapp = info.whatsapp?.trim() || STORE_CONTACT_FALLBACK.whatsapp
+  // Solo el WhatsApp de la tienda (Configuración); sin él no se muestra ninguno, nunca el de un local.
+  const whatsapp = info.whatsapp?.trim() || null
 
   return (
     <LegalDocument
@@ -62,7 +63,9 @@ export default async function EnviosYDevolucionesPage() {
             "Plazo: dispones de hasta 30 días calendario a partir de la fecha de entrega del pedido.",
             "Condiciones del calzado: el producto debe estar sin uso, limpio, sin desgaste en la suela y conservando su caja original, etiquetas y accesorios.",
             "Primer cambio de talla: el costo del flete de recolección y nuevo envío es asumido por One Star.",
-            `Para solicitar un cambio, escribe a nuestro WhatsApp ${whatsapp} o al correo ${canalContacto} con tu número de pedido y la talla requerida.`,
+            whatsapp
+              ? `Para solicitar un cambio, escribe a nuestro WhatsApp ${whatsapp} o al correo ${canalContacto} con tu número de pedido y la talla requerida.`
+              : `Para solicitar un cambio, escribe al correo ${canalContacto} con tu número de pedido y la talla requerida.`,
           ]}
         />
       </LegalSection>
@@ -100,7 +103,7 @@ export default async function EnviosYDevolucionesPage() {
         <LegalList
           items={[
             <span key="email">Correo electrónico: <a href={`mailto:${canalContacto}`} className="text-[#E31C23] underline">{canalContacto}</a></span>,
-            <span key="whatsapp">WhatsApp de soporte: {whatsapp}.</span>,
+            ...(whatsapp ? [<span key="whatsapp">WhatsApp de soporte: {whatsapp}.</span>] : []),
             <span key="horario">Horario de atención: lunes a sábado de 9:00 a.m. a 7:00 p.m.</span>,
           ]}
         />

@@ -17,7 +17,7 @@ describe("STORE_KNOWLEDGE", () => {
   })
 
   it("incluye las políticas confirmadas por One Star", () => {
-    for (const texto of ["30 días calendario", "10 días calendario", "5 días hábiles", "Pago contra entrega: por ahora no", "Pasaje Los Agustinos", "313 762 0554"]) {
+    for (const texto of ["30 días calendario", "10 días calendario", "5 días hábiles", "Pago contra entrega: por ahora no", "Pasaje Los Agustinos"]) {
       expect(STORE_KNOWLEDGE).toContain(texto)
     }
   })
@@ -31,6 +31,30 @@ describe("STORE_KNOWLEDGE", () => {
     expect(text).toContain("hola@onestar.co")
     expect(text).toContain("+573001112233")
     expect(text).not.toContain("313 762 0554")
+  })
+
+  it("sin WhatsApp en Configuración no inventa uno: nunca usa el número de un local", () => {
+    expect(STORE_KNOWLEDGE).not.toContain("313 762 0554")
+    expect(STORE_KNOWLEDGE).toContain("escribe al correo contacto@tiendaonestar.com, con su número de pedido")
+    expect(STORE_KNOWLEDGE).toContain("que escriba al correo contacto@tiendaonestar.com")
+  })
+
+  it("con WhatsApp en Configuración lo da como único canal de WhatsApp", () => {
+    const text = buildStoreKnowledge(undefined, undefined, { email: "hola@onestar.co", whatsapp: "+573001112233" })
+    expect(text).toContain("al WhatsApp +573001112233")
+    expect(text).toContain("Una asesora atiende por WhatsApp (+573001112233)")
+    expect(text).toMatch(/nunca el de un local/)
+  })
+
+  it("solo menciona las pasarelas encendidas", () => {
+    const text = buildStoreKnowledge(undefined, undefined, undefined, { epayco: false, mercadopago: true, addi: false })
+    expect(text).toContain("Pasarelas disponibles: Mercado Pago.")
+    expect(text).not.toContain("ePayco")
+    expect(text).not.toContain("Addi")
+  })
+
+  it("por defecto menciona las tres pasarelas", () => {
+    expect(STORE_KNOWLEDGE).toContain("Pasarelas disponibles: ePayco, Mercado Pago, Addi.")
   })
 
   it("explica cómo rastrear un pedido sin inventar estados", () => {

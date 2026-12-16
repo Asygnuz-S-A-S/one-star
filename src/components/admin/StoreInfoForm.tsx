@@ -59,7 +59,7 @@ export default function StoreInfoForm({ settings }: StoreInfoFormProps) {
           </div>
           <div>
             <label htmlFor="store-whatsapp" className={labelClass}>
-              WhatsApp (con código de país)
+              WhatsApp de la tienda: número del agente (con código de país)
             </label>
             <input
               id="store-whatsapp"
@@ -67,8 +67,13 @@ export default function StoreInfoForm({ settings }: StoreInfoFormProps) {
               name="whatsapp"
               defaultValue={settings.whatsapp ?? ""}
               placeholder="+573001234567"
+              aria-describedby="store-whatsapp-help"
               className={inputClass}
             />
+            <p id="store-whatsapp-help" className="mt-1 text-xs text-[#4A4A4A]">
+              Todos los botones de WhatsApp de la tienda (flotante, ficha de producto y pie de página) y el chat abren solo este número.
+              Los teléfonos de los locales se siguen mostrando en Tiendas, pero no se usan como WhatsApp. Vacío = no se muestra ningún botón de WhatsApp.
+            </p>
           </div>
         </div>
       </div>

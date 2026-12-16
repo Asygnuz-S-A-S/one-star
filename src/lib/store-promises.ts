@@ -32,7 +32,7 @@ export const DEFAULT_SITE_FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "¿Qué medios de pago aceptan?",
-    a: "Recibimos tarjetas de crédito, débito, PSE y transferencias mediante la pasarela segura ePayco.",
+    a: "Recibimos tarjetas de crédito y débito, PSE y otros medios a través de pasarelas de pago certificadas. Al pagar ves los medios disponibles.",
   },
   {
     q: "¿Cuánto tarda en llegar mi pedido?",
@@ -94,7 +94,7 @@ export function getStorePromises(options: {
       id: "payment",
       icon: "shield",
       title: customMap.payment?.title?.trim() || "Pago 100% seguro",
-      text: customMap.payment?.text?.trim() || "Pagas en ePayco, una pasarela certificada: no guardamos tus datos de pago.",
+      text: customMap.payment?.text?.trim() || "Pagas en una pasarela certificada: no guardamos tus datos de pago.",
     },
   ]
 

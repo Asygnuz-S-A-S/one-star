@@ -31,7 +31,8 @@ import { captureAbandonedCartAction } from "@/server/actions/abandoned-cart.acti
 import { trackLeadCheckoutStageAction } from "@/server/actions/lead-stage.actions"
 import { validateCouponAction } from "@/server/actions/coupon.actions"
 import { getAddiWidgetEvaluationAction, startAddiPaymentAction } from "@/server/actions/addi.actions"
-import { getMercadoPagoAvailabilityAction, startMercadoPagoPaymentAction } from "@/server/actions/mercadopago.actions"
+import { startMercadoPagoPaymentAction } from "@/server/actions/mercadopago.actions"
+import { getCheckoutPaymentOptionsAction } from "@/server/actions/payment-gateways.actions"
 import { abandonCheckoutOrder, createOrder, getCustomerCheckoutProfile, getPickupStoresAction, resolveCheckoutVariantAction } from "./actions"
 
 const sectionVariants = {
@@ -304,8 +305,8 @@ function CheckoutForm({
   const [pickupStores, setPickupStores] = useState<PickupStore[]>([])
   const [pickupStoreId, setPickupStoreId] = useState("")
   const [paymentMethod, setPaymentMethod] = useState<"epayco" | "addi" | "mercadopago">("epayco")
-  /** Mercado Pago solo aparece si el servidor tiene credenciales. */
-  const [mercadoPagoAvailable, setMercadoPagoAvailable] = useState(false)
+  /** Pasarelas encendidas en Admin → Configuración (y con credenciales). null = aún no responde el servidor. */
+  const [paymentOptions, setPaymentOptions] = useState<{ epayco: boolean; mercadopago: boolean; addi: boolean } | null>(null)
   /** Rango de Addi para el total actual; null mientras no responde o si Addi no está activo. */
   const [addiRange, setAddiRange] = useState<{ inRange: boolean; minAmount: number; maxAmount: number } | null>(null)
 
@@ -404,22 +405,30 @@ function CheckoutForm({
   }, [total])
   useEffect(() => {
     let cancelled = false
-    void getMercadoPagoAvailabilityAction()
-      .then((available) => {
-        if (!cancelled) setMercadoPagoAvailable(available)
+    void getCheckoutPaymentOptionsAction()
+      .then((options) => {
+        if (!cancelled) setPaymentOptions(options)
       })
-      .catch(() => {})
+      // Si no responde, queda lo de siempre: ePayco.
+      .catch(() => {
+        if (!cancelled) setPaymentOptions({ epayco: true, mercadopago: false, addi: false })
+      })
     return () => {
       cancelled = true
     }
   }, [])
-  const addiSelectable = Boolean(addiRange?.inRange)
-  const chosenPayment =
-    paymentMethod === "addi" && addiSelectable
-      ? "addi"
-      : paymentMethod === "mercadopago" && mercadoPagoAvailable
-        ? "mercadopago"
-        : "epayco"
+  const epaycoEnabled = paymentOptions?.epayco ?? false
+  const mercadoPagoAvailable = paymentOptions?.mercadopago ?? false
+  const addiSelectable = Boolean(paymentOptions?.addi && addiRange?.inRange)
+  // Lo elegido si sigue disponible; si no, la primera pasarela encendida.
+  const selectablePayments = [
+    ...(epaycoEnabled ? (["epayco"] as const) : []),
+    ...(mercadoPagoAvailable ? (["mercadopago"] as const) : []),
+    ...(addiSelectable ? (["addi"] as const) : []),
+  ]
+  const chosenPayment: "epayco" | "mercadopago" | "addi" | null = selectablePayments.includes(paymentMethod)
+    ? paymentMethod
+    : selectablePayments[0] ?? null
 
   // Captura del carrito abandonado: cuando hay email válido e ítems, se guarda
   // (con debounce) para que el admin pueda recuperarlo si la compra no se
@@ -495,6 +504,15 @@ function CheckoutForm({
       return
     }
 
+    if (!chosenPayment) {
+      setServerError(
+        paymentOptions
+          ? "En este momento no hay medios de pago disponibles. Escríbenos y te ayudamos a terminar tu compra."
+          : "Estamos cargando los medios de pago. Intenta de nuevo en un momento."
+      )
+      return
+    }
+
     setSubmitting(true)
 
     const result = await createOrder({
@@ -538,7 +556,7 @@ function CheckoutForm({
     }
 
     if (result.success && result.epaycoData && chosenPayment === "addi") {
-      // Con Addi elegido en el paso 4 se va directo a Addi; si falla, queda la pantalla de pago con ePayco.
+      // Con Addi elegido en el paso 4 se va directo a Addi; si falla, queda la pantalla de pago con las demás pasarelas.
       clearCheckoutDraft(getCheckoutSessionStorage())
       const addi = await startAddiPaymentAction({ orderId: result.epaycoData.orderId, guestToken: result.epaycoData.guestToken }).catch(() => null)
       if (addi?.success) {
@@ -553,7 +571,7 @@ function CheckoutForm({
         detail: scrubErrorDetail(addi?.error),
       })
       setSubmitting(false)
-      setServerError(addi?.error ?? "No pudimos conectar con Addi. Puedes pagar con ePayco.")
+      setServerError(addi?.error ?? "No pudimos conectar con Addi. Intenta de nuevo o usa otro medio de pago.")
       setEpaycoData(result.epaycoData)
       return
     }
@@ -574,7 +592,7 @@ function CheckoutForm({
         detail: scrubErrorDetail(mp?.error),
       })
       setSubmitting(false)
-      setServerError(mp?.error ?? "No pudimos conectar con Mercado Pago. Puedes pagar con ePayco.")
+      setServerError(mp?.error ?? "No pudimos conectar con Mercado Pago. Intenta de nuevo o usa otro medio de pago.")
       setEpaycoData(result.epaycoData)
       return
     }
@@ -624,12 +642,13 @@ function CheckoutForm({
               Te guardamos estos productos por {STOCK_RESERVATION_MINUTES} minutos mientras pagas. Si no inicias el pago en ese tiempo, vuelven a estar a la venta.
             </p>
             <p className="font-montserrat text-xs text-[#4A4A4A] mb-4">
-              Haz clic en el botón para completar tu pago de forma segura con ePayco.
-              Podrás pagar con tarjeta crédito/débito, PSE o efectivo.
+              {epaycoEnabled
+                ? "Haz clic en el botón para completar tu pago de forma segura con ePayco. Podrás pagar con tarjeta crédito/débito, PSE o efectivo."
+                : "Haz clic en el botón para completar tu pago de forma segura."}
             </p>
 
             {serverError && <p role="alert" className="mb-4 rounded bg-red-50 p-3 font-montserrat text-xs text-[#E31C23]">{serverError}</p>}
-            <EpaycoButton {...epaycoData} />
+            {epaycoEnabled && <EpaycoButton {...epaycoData} />}
             <AddiPayButton
               orderId={epaycoData.orderId}
               amount={epaycoData.amount}
@@ -700,7 +719,7 @@ function CheckoutForm({
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-barlow text-3xl font-extrabold uppercase tracking-[-0.02em] text-[#1C1C1C] sm:text-4xl">Finalizar compra</h1>
-            <p className="mt-1 font-montserrat text-sm text-[#4A4A4A]">Revisa tus datos; el pago se hace en el portal seguro de ePayco.</p>
+            <p className="mt-1 font-montserrat text-sm text-[#4A4A4A]">Revisa tus datos; el pago se hace en una pasarela segura.</p>
           </div>
           <CheckoutStepper currentStep={Object.keys(validateForm(values)).length === 0 ? 2 : 1} />
         </div>
@@ -943,7 +962,11 @@ function CheckoutForm({
                     </svg>
                     Pago 100% seguro
                   </span>}>Pago</SectionTitle>
-                <div className="space-y-3" role="radiogroup" aria-label="Medio de pago">
+                <div className="space-y-3" role="radiogroup" aria-label="Medio de pago" aria-busy={paymentOptions === null}>
+                  {paymentOptions === null && (
+                    <div className="min-h-16 animate-pulse rounded-[var(--store-radius-md)] border border-[#ECECEA] bg-[#F7F7F5]" aria-hidden="true" />
+                  )}
+                  {epaycoEnabled && (
                   <label className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
                     chosenPayment === "epayco" ? "border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
                     <input type="radio" name="paymentMethod" value="epayco" checked={chosenPayment === "epayco"}
@@ -953,6 +976,7 @@ function CheckoutForm({
                       <span className="block font-montserrat text-xs text-[#4A4A4A]">Tarjeta crédito/débito · PSE · Efectivo</span>
                     </span>
                   </label>
+                  )}
                   {mercadoPagoAvailable && (
                     <label className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
                       chosenPayment === "mercadopago" ? "border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
@@ -964,7 +988,7 @@ function CheckoutForm({
                       </span>
                     </label>
                   )}
-                  {addiRange && (
+                  {paymentOptions?.addi && addiRange && (
                     <label className={`flex min-h-16 items-center gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
                       !addiSelectable ? "cursor-not-allowed border-[#ECECEA] opacity-60" : chosenPayment === "addi" ? "cursor-pointer border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "cursor-pointer border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
                       <input type="radio" name="paymentMethod" value="addi" checked={chosenPayment === "addi"} disabled={!addiSelectable}
@@ -983,7 +1007,11 @@ function CheckoutForm({
                     ? "Al confirmar tus datos te llevamos a Addi para completar tu solicitud."
                     : chosenPayment === "mercadopago"
                       ? "Al confirmar tus datos te llevamos a Mercado Pago para completar el pago."
-                      : "Al confirmar tus datos se abrirá el portal seguro de ePayco para completar el pago."}
+                      : chosenPayment === "epayco"
+                        ? "Al confirmar tus datos se abrirá el portal seguro de ePayco para completar el pago."
+                        : paymentOptions
+                          ? "En este momento no hay medios de pago disponibles."
+                          : "Cargando medios de pago…"}
                 </p>
               </motion.section>
 

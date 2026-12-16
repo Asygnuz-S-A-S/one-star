@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   createMercadoPagoOrder: vi.fn(),
   updateOrderPaymentMethod: vi.fn(),
   extendStockReservation: vi.fn(),
+  isPaymentGatewayEnabled: vi.fn(),
 }))
 
 vi.mock("next/headers", () => ({ headers: vi.fn().mockResolvedValue(new Headers()) }))
@@ -26,6 +27,9 @@ vi.mock("@/server/services/mercadopago-payment.service", () => ({
   isMercadoPagoAvailable: mocks.isMercadoPagoAvailable,
   buildMercadoPagoOrder: mocks.buildMercadoPagoOrder,
   createMercadoPagoOrder: mocks.createMercadoPagoOrder,
+}))
+vi.mock("@/server/services/payment-gateways.service", () => ({
+  isPaymentGatewayEnabled: mocks.isPaymentGatewayEnabled,
 }))
 vi.mock("@/server/repositories/order.repository", () => ({
   updateOrderPaymentMethod: mocks.updateOrderPaymentMethod,
@@ -44,6 +48,7 @@ const pendingOrder = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.isPaymentGatewayEnabled.mockResolvedValue(true)
   mocks.getMercadoPagoConfig.mockReturnValue({ accessToken: "t", webhookSecret: "s", maxInstallments: 12 })
   mocks.getOrderById.mockResolvedValue(pendingOrder)
   mocks.getSession.mockResolvedValue({ user: { id: "user_1" } })
@@ -63,9 +68,24 @@ describe("getMercadoPagoAvailabilityAction", () => {
     mocks.isMercadoPagoAvailable.mockReturnValue(false)
     expect(await getMercadoPagoAvailabilityAction()).toBe(false)
   })
+
+  it("apagado en el admin no se ofrece aunque haya credenciales", async () => {
+    mocks.isMercadoPagoAvailable.mockReturnValue(true)
+    mocks.isPaymentGatewayEnabled.mockResolvedValue(false)
+    expect(await getMercadoPagoAvailabilityAction()).toBe(false)
+    expect(mocks.isPaymentGatewayEnabled).toHaveBeenCalledWith("mercadopago")
+  })
 })
 
 describe("startMercadoPagoPaymentAction", () => {
+  it("apagado en el admin no inicia pagos nuevos", async () => {
+    mocks.isPaymentGatewayEnabled.mockResolvedValue(false)
+    const result = await startMercadoPagoPaymentAction({ orderId: "order_1" })
+    expect(result.success).toBe(false)
+    expect(mocks.createMercadoPagoOrder).not.toHaveBeenCalled()
+    expect(mocks.updateOrderPaymentMethod).not.toHaveBeenCalled()
+  })
+
   it("la cuenta dueña recibe la URL de pago y el pedido queda con método mercadopago", async () => {
     expect(await startMercadoPagoPaymentAction({ orderId: "order_1" })).toEqual({
       success: true,

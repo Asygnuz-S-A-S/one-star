@@ -242,6 +242,8 @@ body {
   --store-canvas: #ffffff;
   --store-surface: #ffffff;
   --store-surface-muted: #e9e9e6;
+  /* Fondo de la foto en las tarjetas de producto (las fotos con fondo blanco se funden con él). */
+  --store-product-tile: #f2f2f0;
   --store-ink: #1c1c1c;
   --store-muted: #4a4a4a;
   --store-line: #d6d6d2;

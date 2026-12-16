@@ -11,6 +11,7 @@ import { buildAddiApplication, createAddiApplication } from "@/server/services/a
 import { verifyGuestOrderSuccessToken } from "@/server/services/guest-order.service"
 import { getOrderById } from "@/server/services/order.service"
 import { extendStockReservation, updateOrderPaymentMethod } from "@/server/repositories/order.repository"
+import { isPaymentGatewayEnabled } from "@/server/services/payment-gateways.service"
 
 export async function getAddiWidgetEvaluationAction(
   amount: number
@@ -18,6 +19,8 @@ export async function getAddiWidgetEvaluationAction(
   if (typeof amount !== "number" || isNaN(amount) || amount <= 0) {
     return null
   }
+  // Apagada en el admin: ni widget en la ficha ni opción en el checkout.
+  if (!(await isPaymentGatewayEnabled("addi").catch(() => false))) return null
   return getAddiWidgetEvaluation(amount)
 }
 
@@ -38,6 +41,9 @@ export async function startAddiPaymentAction(input: {
 }): Promise<StartAddiPaymentResult> {
   const orderId = typeof input?.orderId === "string" ? input.orderId.trim() : ""
   if (!orderId) return { success: false, error: GENERIC_ERROR }
+  if (!(await isPaymentGatewayEnabled("addi").catch(() => false))) {
+    return { success: false, error: "Addi no está disponible en este momento. Usa otro medio de pago." }
+  }
 
   const order = await getOrderById(orderId)
   if (!order) return { success: false, error: GENERIC_ERROR }

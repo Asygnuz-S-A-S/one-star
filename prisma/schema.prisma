@@ -807,6 +807,11 @@ model StoreSettings {
   chatWelcome            String?
   /// Suiche global del bot de WhatsApp en n8n (true = responde, false = silenciado para todos).
   whatsappBotEnabled     Boolean  @default(true)
+  /// Interruptores de pasarelas en el checkout (Admin → Configuración → Pasarelas de pago).
+  /// Apagada = no se ofrece ni se puede iniciar un pago nuevo con ella. Siempre queda al menos una encendida.
+  paymentEpaycoEnabled      Boolean @default(true)
+  paymentMercadoPagoEnabled Boolean @default(true)
+  paymentAddiEnabled        Boolean @default(true)
   giftCardMinAmount      Int      @default(20000)
   giftCardMaxAmount      Int      @default(2000000)
   giftCardValidityMonths Int      @default(12)

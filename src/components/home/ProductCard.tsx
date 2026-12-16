@@ -172,10 +172,13 @@ export default function ProductCard({ id, slug, name, brand, price, salePrice, i
       <div 
         ref={imageFrameRef}
         data-testid="product-card-media"
-        className="relative mb-3 aspect-square overflow-hidden rounded-store-sm bg-white dark:bg-white/5"
+        // Fondo gris claro de marca: las fotos traen fondo blanco y se funden con él (multiply).
+        className="relative mb-3 aspect-square overflow-hidden rounded-store-sm bg-[var(--store-product-tile,#f2f2f0)] dark:bg-white/5"
       >
         <div ref={tiltRef} className="h-full w-full bg-inherit transition-transform duration-500 ease-[cubic-bezier(.22,1,.36,1)] [transform:perspective(900px)_rotateY(var(--card-ry,0deg))_scale(1.08)]">
-          <div className="absolute inset-0 w-full h-full pointer-events-none [mask-image:radial-gradient(ellipse_92%_88%_at_50%_50%,black_80%,transparent_100%)] [-webkit-mask-image:radial-gradient(ellipse_92%_88%_at_50%_50%,black_80%,transparent_100%)]">
+          {/* La máscara aísla su contenido: el fondo tiene que estar DENTRO de ella para que el multiply de la foto
+              lo use. Si solo está en el contenedor, Safari de iPhone (y Chrome) muestran el recuadro blanco de la foto. */}
+          <div className="absolute inset-0 w-full h-full pointer-events-none bg-[var(--store-product-tile,#f2f2f0)] dark:bg-transparent [mask-image:radial-gradient(ellipse_92%_88%_at_50%_50%,black_80%,transparent_100%)] [-webkit-mask-image:radial-gradient(ellipse_92%_88%_at_50%_50%,black_80%,transparent_100%)]">
             {frames.map((src, index) => (galleryReady || index === visibleFrame) && (
               <Image
                 key={`frame-${index}`}
