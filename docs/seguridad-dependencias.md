@@ -11,6 +11,7 @@
 | Remediación del 3 de septiembre | 0 | 0 | 0 | 0 | Parches Next 16.2.12 y overrides iniciales |
 | Revisión del 15 de octubre | 5 | 3 | 2 | 0 | Nuevos advisories en Next 16.2 y SheetJS |
 | Remediación del 16 de octubre de 2026 | **0** | **0** | **0** | **0** | Next 16.4.2, SheetJS 0.20.3 CDN, Vitest 4.1.12 |
+| Revisión del 16 de diciembre de 2026 | 17 | 1 (crítica) | 16 | 0 | 1 crítica nueva en `vite` (GHSA-p4f5-76q4-ffq7); corregida con override `~8.3.8`. Las 16 moderadas quedan por debajo del umbral del CI (`--audit-level=high`) |
 
 ## Qué se actualizó directamente
 
@@ -52,6 +53,7 @@ conviven varias, para no forzar a un consumidor a una API que no espera.
 | `follow-redirects` | `epayco-sdk-node` → `axios` | 1.16.1 vulnerable (GHSA-mrwp-f3q8-3g9p, high); fijada a ≥1.16.2 |
 | `source-map-js` | `postcss` | Corrección transitiva a 1.2.2 |
 | `vitest` | `better-auth` (peer/runtime dependency) | Asegura que `better-auth` resuelva Vitest 4.1.12 parcheado ante GHSA-82fw-gwwq-j7x9 |
+| `vite` | `better-auth` → `vitest` | 8.3.0–8.3.6 vulnerables a GHSA-p4f5-76q4-ffq7 (crítica: el servidor de desarrollo expuesto en red permite ejecución remota). Fijada a `~8.3.8`, parche de la misma línea; 8.4.x se evitó por ser muy reciente y traer otro `rolldown` |
 
 ### Los dos overrides que merecen vigilancia
 
