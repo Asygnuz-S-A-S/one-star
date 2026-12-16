@@ -89,7 +89,8 @@ describe("admin", () => {
     for (const entry of EMAIL_CATALOG) {
       const { subject, html } = previewEmailTemplate({ key: entry.key })
       expect(subject.length).toBeGreaterThan(0)
-      expect(html).toContain("ONE STAR")
+      // Con URL del sitio la cabecera es el logo en PNG; sin ella, el nombre en texto.
+      expect(html).toMatch(/alt="One Star"|ONE STAR/)
     }
   })
 

@@ -237,7 +237,7 @@ esas condiciones para no sobrescribir una edición administrativa concurrente.
 - La programación solo puede activarse cuando el `IERPAdapter` efectivo implementa `fetchCatalog`. Si una configuración heredada permanece activa con un adaptador incompatible —incluido el fallback nulo por credenciales ausentes— el scheduler la reconcilia a `enabled=false` y `nextRunAt=null` antes de reclamar el vencimiento. La operación compara el `updatedAt` observado y modifica únicamente esos dos campos: preserva el intervalo y no pisa una edición concurrente posterior; también limpia vencimientos residuales de configuraciones ya inactivas. Esos ticks se omiten con `catalog_sync_unavailable`, sin consultar el ERP ni generar fallos repetitivos.
 
 ### Configuración global
-- **StoreSettings** → registro único (`id = "default"`): nombre, email y WhatsApp de contacto (Configuración); `metaPixelId`, `metaPixelEnabled`, `metaTestEventCode` y `metaAccessToken` (solo servidor) para Meta Pixel + API de Conversiones (Integraciones → Marketing)
+- **StoreSettings** → registro único (`id = "default"`): nombre, email y WhatsApp de contacto (Configuración; `whatsapp` es el número del agente y es el ÚNICO que abren los botones de WhatsApp y el que da el chat: los teléfonos de las tiendas físicas solo se muestran en `/tiendas` como llamada, y sin número no hay botón ni respaldo); interruptores de pasarelas de pago; `metaPixelId`, `metaPixelEnabled`, `metaTestEventCode` y `metaAccessToken` (solo servidor) para Meta Pixel + API de Conversiones (Integraciones → Marketing)
 - **SiteContent** → registro único (`id = "default"`): beneficios generales (`highlights`), preguntas frecuentes globales (`faqs`), promesas de tienda editables (`promises`) y plazo legal de devoluciones (`returnWindowDays`, por defecto 30).
 
 ### Ficha de producto y Marcas: conversión y SEO en 3 niveles
@@ -328,7 +328,7 @@ El sistema de roles administrativos (`SUPER_ADMIN` y `INVENTORY_OPERATOR`) sigue
 
 | # | Área | Opciones |
 |---|---|---|
-| P1 | **Pasarela de pago** | Resuelto: ePayco es la pasarela principal; Mercado Pago (Checkout Pro sobre la API de Orders) y Addi (cuotas) son opciones adicionales. Ver «Integración con Mercado Pago» |
+| P1 | **Pasarela de pago** | Resuelto: ePayco, Mercado Pago (Checkout Pro sobre la API de Orders) y Addi (cuotas). Cada una se enciende o apaga en Admin → Configuración → Pasarelas de pago (`StoreSettings.paymentEpaycoEnabled` / `paymentMercadoPagoEnabled` / `paymentAddiEnabled`, todas `true` por defecto; `payment-gateways.service.ts`). Apagada = no se ofrece en el checkout, no se muestra el widget de Addi y `start*PaymentAction` rechaza pagos nuevos; no afecta pagos hechos ni webhooks. El servicio no deja guardar sin al menos una pasarela encendida y con credenciales. Ver «Integración con Mercado Pago» |
 | P2 | **Carga de imágenes** | ✅ Cloudinary — `POST /api/upload` acepta multipart y retorna `secure_url` |
 | P3 | **Email transaccional** | Resend vs SendGrid vs SMTP propio para confirmaciones de pedido |
 | P4 | **ERP concreto a conectar** | Arquitectura agnóstica ya construida. Definir qué ERP usar y activar su adaptador |

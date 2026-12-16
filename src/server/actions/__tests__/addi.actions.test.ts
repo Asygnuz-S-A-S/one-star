@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   createAddiApplication: vi.fn(),
   updateOrderPaymentMethod: vi.fn(),
   extendStockReservation: vi.fn(),
+  isPaymentGatewayEnabled: vi.fn(),
 }))
 
 vi.mock("next/headers", () => ({ headers: vi.fn().mockResolvedValue(new Headers()) }))
@@ -22,12 +23,16 @@ vi.mock("@/server/services/addi-payment.service", () => ({
   buildAddiApplication: vi.fn(() => ({ orderId: "order_1" })),
   createAddiApplication: mocks.createAddiApplication,
 }))
+vi.mock("@/server/services/payment-gateways.service", () => ({
+  isPaymentGatewayEnabled: mocks.isPaymentGatewayEnabled,
+}))
 vi.mock("@/server/repositories/order.repository", () => ({
   updateOrderPaymentMethod: mocks.updateOrderPaymentMethod,
   extendStockReservation: mocks.extendStockReservation,
 }))
 
-import { startAddiPaymentAction } from "../addi.actions"
+import { getAddiWidgetEvaluationAction, startAddiPaymentAction } from "../addi.actions"
+import { getAddiWidgetEvaluation } from "@/server/services/addi-config.service"
 
 const pendingOrder = {
   id: "order_1",
@@ -39,13 +44,34 @@ const pendingOrder = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.isPaymentGatewayEnabled.mockResolvedValue(true)
   mocks.getOrderById.mockResolvedValue(pendingOrder)
   mocks.getSession.mockResolvedValue({ user: { id: "user_1" } })
   mocks.verifyGuestOrderSuccessToken.mockReturnValue(null)
   mocks.createAddiApplication.mockResolvedValue({ ok: true, redirectUrl: "https://checkout.addi.com/x" })
 })
 
+describe("getAddiWidgetEvaluationAction", () => {
+  it("apagado en el admin no muestra Addi en ninguna parte", async () => {
+    mocks.isPaymentGatewayEnabled.mockResolvedValue(false)
+    expect(await getAddiWidgetEvaluationAction(250000)).toBeNull()
+    expect(getAddiWidgetEvaluation).not.toHaveBeenCalled()
+  })
+
+  it("encendido consulta la evaluación de Addi", async () => {
+    vi.mocked(getAddiWidgetEvaluation).mockResolvedValue(null)
+    await getAddiWidgetEvaluationAction(250000)
+    expect(getAddiWidgetEvaluation).toHaveBeenCalledWith(250000)
+  })
+})
+
 describe("startAddiPaymentAction", () => {
+  it("apagado en el admin no inicia pagos nuevos", async () => {
+    mocks.isPaymentGatewayEnabled.mockResolvedValue(false)
+    expect((await startAddiPaymentAction({ orderId: "order_1" })).success).toBe(false)
+    expect(mocks.createAddiApplication).not.toHaveBeenCalled()
+  })
+
   it("la cuenta dueña recibe la URL de Addi y el pedido queda con método addi", async () => {
     expect(await startAddiPaymentAction({ orderId: "order_1" })).toEqual({
       success: true,

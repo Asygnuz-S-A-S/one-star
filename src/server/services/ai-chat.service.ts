@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk"
 import { getProducts } from "./product.service"
 import { findVariantForCartDisplay } from "@/server/repositories/variant.repository"
 import { buildStoreKnowledge, STORE_CONTACT_FALLBACK, STORE_KNOWLEDGE } from "@/lib/store-knowledge"
+import { getCheckoutPaymentOptions } from "@/server/services/payment-gateways.service"
 import {
   getDeliveryWindow,
   getLegalCompany,
@@ -183,12 +184,24 @@ export async function sendChatMessage(history: ChatMessage[], message: string): 
   }
 
   const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL
-  const knowledge = await Promise.all([getShippingRates(), getDeliveryWindow(), getLegalCompany(), getPublicStoreInfo()])
-    .then(([rates, delivery, company, info]) =>
-      buildStoreKnowledge(rates, delivery, {
-        email: company.contactEmail?.trim() || STORE_CONTACT_FALLBACK.email,
-        whatsapp: info.whatsapp?.trim() || STORE_CONTACT_FALLBACK.whatsapp,
-      })
+  const knowledge = await Promise.all([
+    getShippingRates(),
+    getDeliveryWindow(),
+    getLegalCompany(),
+    getPublicStoreInfo(),
+    getCheckoutPaymentOptions().catch(() => undefined),
+  ])
+    .then(([rates, delivery, company, info, payments]) =>
+      buildStoreKnowledge(
+        rates,
+        delivery,
+        {
+          email: company.contactEmail?.trim() || STORE_CONTACT_FALLBACK.email,
+          // Solo el WhatsApp de la tienda (el del agente); nunca el de un local.
+          whatsapp: info.whatsapp?.trim() || null,
+        },
+        payments
+      )
     )
     .catch(() => STORE_KNOWLEDGE)
   const messages: Anthropic.MessageParam[] = [
