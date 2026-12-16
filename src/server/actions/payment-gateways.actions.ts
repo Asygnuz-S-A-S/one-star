@@ -1,7 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { requireSuperAdmin } from "@/server/auth/require-admin"
+import { requireSuperAdmin, UnauthorizedError } from "@/server/auth/require-admin"
 import {
   getCheckoutPaymentOptions,
   PaymentGatewaysError,
@@ -34,7 +34,9 @@ export async function updatePaymentGatewaysAction(formData: FormData): Promise<P
     revalidatePath("/", "layout")
     return { success: true }
   } catch (error: unknown) {
-    if (error instanceof PaymentGatewaysError) return { success: false, error: error.message }
+    if (error instanceof UnauthorizedError || error instanceof PaymentGatewaysError) {
+      return { success: false, error: error.message }
+    }
     console.error("[payment-gateways] updatePaymentGatewaysAction:", error)
     return { success: false, error: "No se pudieron guardar las pasarelas" }
   }
