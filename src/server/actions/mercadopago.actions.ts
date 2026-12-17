@@ -13,10 +13,12 @@ import { verifyGuestOrderSuccessToken } from "@/server/services/guest-order.serv
 import { getOrderById } from "@/server/services/order.service"
 import { extendStockReservation, updateOrderPaymentMethod } from "@/server/repositories/order.repository"
 import { startMercadoPagoPaymentSchema } from "@/server/validators/mercadopago.validator"
+import { isPaymentGatewayEnabled } from "@/server/services/payment-gateways.service"
 
-/** El checkout solo muestra Mercado Pago si el servidor tiene credenciales. */
+/** El checkout solo muestra Mercado Pago si el servidor tiene credenciales y está encendido en el admin. */
 export async function getMercadoPagoAvailabilityAction(): Promise<boolean> {
-  return isMercadoPagoAvailable()
+  if (!isMercadoPagoAvailable()) return false
+  return isPaymentGatewayEnabled("mercadopago").catch(() => false)
 }
 
 export type StartMercadoPagoPaymentResult =
@@ -40,6 +42,9 @@ export async function startMercadoPagoPaymentAction(input: {
 
   const config = getMercadoPagoConfig()
   if (!config) return { success: false, error: GENERIC_ERROR }
+  if (!(await isPaymentGatewayEnabled("mercadopago").catch(() => false))) {
+    return { success: false, error: "Mercado Pago no está disponible en este momento. Usa otro medio de pago." }
+  }
 
   const order = await getOrderById(orderId)
   if (!order) return { success: false, error: GENERIC_ERROR }

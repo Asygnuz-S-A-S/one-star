@@ -57,6 +57,23 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;")
 }
 
+/** Ruta pública del logo de los correos: PNG (Gmail y Outlook no muestran SVG), versión negativa para la cabecera oscura. */
+export const EMAIL_LOGO_PATH = "/logos/onestar-correo.png"
+
+/** URL absoluta del sitio para las imágenes del correo; vacía si el servidor no la tiene configurada. */
+function emailAssetBase(): string {
+  return (process.env.BETTER_AUTH_URL?.trim() || process.env.NEXT_PUBLIC_APP_URL?.trim() || "").replace(/\/+$/, "")
+}
+
+/** Logo de la cabecera. Sin URL del sitio se deja el nombre en texto, como respaldo. */
+function headerBrand(): string {
+  const base = emailAssetBase()
+  if (!/^https?:\/\//.test(base)) {
+    return `<span style="font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:800;letter-spacing:2px;color:#FFFFFF;">ONE STAR</span>`
+  }
+  return `<img src="${escapeHtml(base + EMAIL_LOGO_PATH)}" width="128" height="80" alt="One Star" style="display:block;border:0;outline:none;text-decoration:none;width:128px;height:80px;font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:800;color:#FFFFFF;">`
+}
+
 /** Envuelve el contenido en el layout de marca (cabecera + footer). */
 function layout(innerHtml: string, preheader: string): string {
   return `<!doctype html>
@@ -72,8 +89,8 @@ function layout(innerHtml: string, preheader: string): string {
   <tr><td align="center">
     <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:92%;background:${COLOR.card};border-radius:14px;overflow:hidden;border:1px solid ${COLOR.border};">
       <tr>
-        <td style="background:${COLOR.dark};padding:22px 32px;">
-          <span style="font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:800;letter-spacing:2px;color:#FFFFFF;">ONE STAR</span>
+        <td bgcolor="${COLOR.dark}" style="background:${COLOR.dark};padding:18px 32px;">
+          ${headerBrand()}
         </td>
       </tr>
       <tr><td style="padding:32px;font-family:Arial,Helvetica,sans-serif;color:${COLOR.text};">
