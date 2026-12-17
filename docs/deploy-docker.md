@@ -58,6 +58,7 @@ NEXT_PUBLIC_GOOGLE_ADS_ID                     # Google Ads (conversión y remark
 NEXT_PUBLIC_CLARITY_ID                        # Microsoft Clarity (mapas de calor y sesiones, soporta runtime o build)
 ASSISTANT_API_KEY, ASSISTANT_RATE_LIMIT_PER_MIN  # API del asistente de WhatsApp (n8n)
 META_CATALOG_TOKEN                            # feed de catálogo /api/meta/catalogo: sin ella responde 404 (openssl rand -hex 32)
+STOCK_SYNC_SECRET                             # stock desde archivo del ERP /api/integrations/stock-sync (n8n): sin ella responde 503 (openssl rand -hex 32)
 SENDGRID_API_KEY
 RESEND_WEBHOOK_SECRET                         # webhook de Resend (/api/resend/webhook): bajas y quejas de spam de campañas
 GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET

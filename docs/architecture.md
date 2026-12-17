@@ -454,6 +454,42 @@ en Commerce Manager → Catálogo → Fuentes de datos → **Feed programado**.
   `q_auto:best` porque muchas fotos ya llegaron comprimidas. Las URLs que ya traen
   transformación o no son de Cloudinary se envían igual.
 
+#### Stock desde archivo del ERP — `POST /api/integrations/stock-sync`
+Mientras no haya ERP conectado (fuente `ARCHIVO`), una automatización externa
+(n8n) lee cada pocos minutos el archivo de existencias que sale del ERP y lo
+envía aquí. Es un cargue de **solo stock**: no crea productos ni cambia precios,
+nombres, fotos o publicación. Para todo lo demás sigue el importador de Excel.
+
+- **Protección, falla cerrado:** `Authorization: Bearer $STOCK_SYNC_SECRET`. Sin
+  la variable responde 503 en cualquier entorno; con un secreto equivocado, 401.
+- **Cuerpo** (`stockSyncRequestSchema`): `{ items: [{ sku, stock }], generatedAt?,
+  dryRun?, force?, mirrorStores?, source? }`, máximo 20.000 filas.
+- **Cruce:** por `Variant.sku` exacto (formato `REFERENCIA_TALLA`); si no, sin
+  distinguir mayúsculas y solo cuando es inequívoco. Los SKU repetidos se suman
+  (una fila por bodega). Lo que no cruza se informa en `notFound`; lo que la
+  tienda tiene y no viene en el archivo **no se toca** y se informa en `notInFile`.
+- **Qué escribe** (`stock-sync.repository.ts`): `Variant.stock` y la fila de la
+  bodega web de `InventoryLevel` (`storeLocationId = null`). Las dos, porque el
+  formulario de producto del admin guarda el stock a partir de esa fila. Nunca
+  toca las tiendas físicas, salvo que llegue `mirrorStores: true`: entonces copia
+  el stock nuevo a las tiendas activas (`copyWebStockToStores`), igual que el
+  botón del importador.
+- **Qué resta del archivo** (`src/lib/stock-sync.ts`, funciones puras): lo
+  apartado por pedidos sin pagar (`getReservedQuantities`), lo pagado por la web
+  en las últimas `STOCK_SYNC_WEB_SALES_WINDOW_HOURS` horas (el ERP no lo descuenta
+  hasta que registran la venta allá; sin esto cada cargue «devolvería» la unidad
+  vendida) y el colchón `STOCK_SYNC_SAFETY_BUFFER`. Una venta ya registrada en el
+  ERP dentro de la ventana se resta dos veces: queda una unidad de menos hasta que
+  pasa la ventana, nunca una de más.
+- **Bloqueos (409, no se escribe nada):** `erp_owner` (el ERP gobierna el
+  catálogo), `stale` (`generatedAt` más viejo que `STOCK_SYNC_MAX_AGE_MINUTES`) y
+  `mass_zero` (más del 30 % de las tallas con stock, y al menos 25, quedarían
+  en 0: casi siempre es un archivo incompleto; se fuerza con `force: true`).
+- **Respuesta:** `received`, `matched`, `updated`, `unchanged`, `wentToZero`,
+  `backInStock`, `notFoundCount`/`notFound`, `notInFileCount`/`notInFile`,
+  `duplicatedSkus`, `heldBack` y `storesMirrored`. Con cambios, revalida
+  `/productos` y `/admin/productos`.
+
 ### Validación
 Zod valida en la capa de `validators/` antes de llamar servicios. Los errores se devuelven tipados.
 
@@ -670,6 +706,12 @@ LOGGRO_IVA_RATE="0.19"            # Tasa de IVA de RESPALDO: solo aplica a ítem
 ERP_CATALOG_WRITES_ENABLED="false" # Fail-closed: habilitar solo tras validar dry-run y reparar duplicados
 DISABLE_INTERNAL_CRON=""          # "1" apaga los cron internos; usar solo con disparador externo
 CRON_SECRET=""                    # (opcional) Protege /api/cron/sync-erp para disparadores externos
+
+# Stock desde archivo del ERP (POST /api/integrations/stock-sync, lo llama n8n)
+STOCK_SYNC_SECRET=""              # OBLIGATORIA para usarlo: sin ella responde 503 (openssl rand -hex 32)
+STOCK_SYNC_MAX_AGE_MINUTES="120"  # (opcional) Antigüedad máxima del archivo; 0 = no validar
+STOCK_SYNC_WEB_SALES_WINDOW_HOURS="24" # (opcional) Ventas web pagadas que el ERP aún no descuenta; 0 = no restar
+STOCK_SYNC_SAFETY_BUFFER="0"      # (opcional) Unidades por talla que no se publican
 
 # Marketing / Meta (píxel, conversiones, mensajería e inversión se configuran en /admin/integraciones; no usan variables)
 META_CATALOG_TOKEN=""             # OBLIGATORIA para el feed: /api/meta/catalogo exige ?token=<valor>; sin ella responde 404
