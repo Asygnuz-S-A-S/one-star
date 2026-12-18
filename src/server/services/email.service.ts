@@ -1,6 +1,7 @@
 import "server-only"
 import { sendEmail, type SendEmailResult } from "@/server/email/resend.client"
-import { getClubCopy } from "@/server/services/store-settings.service"
+import { getClubCopy, getLegalCompany } from "@/server/services/store-settings.service"
+import { STORE_CONTACT_FALLBACK } from "@/lib/store-knowledge"
 import {
   loginAlertEmail,
   orderConfirmationEmail,
@@ -14,6 +15,7 @@ import {
   orderShippedEmail,
   orderReadyForPickupEmail,
   paymentRejectedEmail,
+  paymentReviewAdminEmail,
   customerPasswordResetEmail,
   type OrderEmailItem,
   type GiftCardEmailCard,
@@ -248,4 +250,28 @@ export async function sendCustomerPasswordResetEmail(params: {
   const { copy } = await getEmailSettings("customer_password_reset")
   const { subject, html } = customerPasswordResetEmail({ name: params.name, resetUrl: params.resetUrl, copy })
   return sendEmail({ to: params.email, subject, html })
+}
+
+/**
+ * Aviso interno: un pago aprobado quedó para revisión a mano (cobro sobre un
+ * pedido ya cancelado o monto distinto). Va al correo de contacto de Configuración.
+ */
+export async function sendPaymentReviewAdminEmail(params: {
+  orderId: string
+  reviewReason: "late_approval" | "amount_mismatch"
+  paymentMethod: string | null
+  paymentReference: string | null
+  orderTotal: number
+  paidAmount: number | null
+}): Promise<SendEmailResult> {
+  const company = await getLegalCompany()
+  const to = company.contactEmail?.trim() || STORE_CONTACT_FALLBACK.email
+  const { copy } = await getEmailSettings("payment_review_admin")
+  const base = baseUrl()
+  const { subject, html } = paymentReviewAdminEmail({
+    ...params,
+    orderUrl: base ? `${base}/admin/pedidos/${params.orderId}` : undefined,
+    copy,
+  })
+  return sendEmail({ to, subject, html })
 }

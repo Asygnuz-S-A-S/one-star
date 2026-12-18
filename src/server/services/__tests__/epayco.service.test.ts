@@ -191,6 +191,7 @@ describe("parseEpaycoWebhookPayload", () => {
       x_invoice: "",
       x_signature: "",
       x_test_request: "",
+      x_response_reason_text: "",
     })
   })
 })
@@ -331,7 +332,28 @@ describe("fetchEpaycoTransaction", () => {
       codResponse: "1",
       transactionState: "Aceptada",
       testRequest: "",
+      responseReason: "",
     })
+  })
+
+  it("conserva el motivo del rechazo que da ePayco", async () => {
+    fetchMock.mockResolvedValue(
+      okResponse({
+        success: true,
+        data: {
+          x_ref_payco: "123456",
+          x_id_invoice: "order-abc",
+          x_amount: "150000",
+          x_cod_response: 2,
+          x_transaction_state: "Rechazada",
+          x_response_reason_text: "Fondos Insuficientes",
+        },
+      })
+    )
+
+    const tx = await fetchEpaycoTransaction("123456")
+
+    expect(tx?.responseReason).toBe("Fondos Insuficientes")
   })
 
   it("devuelve null cuando ePayco responde success=false", async () => {

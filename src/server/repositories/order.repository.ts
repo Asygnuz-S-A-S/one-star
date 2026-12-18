@@ -526,3 +526,79 @@ export async function claimMetaMessagingEvent(id: string): Promise<boolean> {
   })
   return claimed.count === 1
 }
+
+/** Guarda el motivo que dio la pasarela en su última respuesta sin pago. */
+export async function updateOrderPaymentStatusReason(id: string, paymentStatusReason: string) {
+  return prisma.order.update({ where: { id }, data: { paymentStatusReason } })
+}
+
+/**
+ * Marca un pedido para revisión de pago a mano y dice si esta llamada fue la
+ * que lo marcó. El UPDATE es condicional sobre `paymentReviewAt: null`, así que
+ * si la pasarela repite la notificación el aviso al admin sale una sola vez.
+ */
+export async function claimOrderPaymentReview(
+  id: string,
+  paymentReviewReason: string,
+  paymentStatusReason: string | null,
+): Promise<boolean> {
+  const claimed = await prisma.order.updateMany({
+    where: { id, paymentReviewAt: null },
+    data: {
+      paymentReviewReason,
+      paymentReviewAt: new Date(),
+      ...(paymentStatusReason ? { paymentStatusReason } : {}),
+    },
+  })
+  return claimed.count === 1
+}
+
+/** Pedidos creados desde `since`, agrupados por pasarela y estado del pago. */
+export async function groupOrdersByPaymentOutcome(since: Date) {
+  const rows = await prisma.order.groupBy({
+    by: ["paymentMethod", "paymentStatus"],
+    where: { createdAt: { gte: since } },
+    _count: { _all: true },
+  })
+  return rows.map((row) => ({
+    paymentMethod: row.paymentMethod,
+    paymentStatus: row.paymentStatus,
+    orders: row._count._all,
+  }))
+}
+
+/** Motivos de la pasarela en pedidos rechazados o fallidos desde `since`. */
+export async function groupPaymentFailureReasons(since: Date) {
+  const rows = await prisma.order.groupBy({
+    by: ["paymentMethod", "paymentStatusReason"],
+    where: {
+      createdAt: { gte: since },
+      paymentStatus: { in: ["REJECTED", "FAILED"] },
+    },
+    _count: { _all: true },
+  })
+  return rows.map((row) => ({
+    paymentMethod: row.paymentMethod,
+    reason: row.paymentStatusReason,
+    orders: row._count._all,
+  }))
+}
+
+/** Pedidos marcados para revisión de pago desde `since`, los más recientes primero. */
+export async function findOrdersNeedingPaymentReview(since: Date, take: number) {
+  return prisma.order.findMany({
+    where: { paymentReviewAt: { gte: since } },
+    orderBy: { paymentReviewAt: "desc" },
+    take,
+    select: {
+      id: true,
+      status: true,
+      paymentMethod: true,
+      paymentReference: true,
+      paymentReviewReason: true,
+      paymentReviewAt: true,
+      paymentStatusReason: true,
+      total: true,
+    },
+  })
+}

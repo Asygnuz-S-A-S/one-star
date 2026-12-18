@@ -423,6 +423,26 @@ ventana: 1 vieron producto · 2 agregaron al carrito · 3 fueron a pagar
   errores de pago por motivo (siempre los últimos 7 días) y el estado con que se
   vuelve de la pasarela.
 
+##### Pagos por pasarela en `/admin/analitica`
+`payment-report.service.ts`. Pedidos creados en la ventana agrupados por
+`paymentMethod` y `paymentStatus`: pagados, rechazados (`REJECTED` + `FAILED`),
+vencidos y pendientes, con la tasa de rechazo de cada pasarela. Debajo, los
+motivos de rechazo más frecuentes y los cobros marcados para revisar a mano.
+
+- **Motivo del rechazo (`Order.paymentStatusReason`):** lo guarda
+  `applyPaymentNotification` antes de cerrar el pedido o liberar la reserva.
+  ePayco manda `x_response_reason_text`, Mercado Pago `status_detail` y Addi su
+  estado (`REJECTED`, `DECLINED`, `ABANDONED`…). Máximo 200 caracteres. Los
+  pedidos anteriores a la migración `20261218000000_motivo_pagos_rechazados`
+  salen como «Sin motivo registrado».
+- **Cobros para revisar (`Order.paymentReviewReason` / `paymentReviewAt`):**
+  `late_approval` (la pasarela aprobó un pedido ya cancelado) y
+  `amount_mismatch` (cobró un monto distinto al total). El primer aviso marca el
+  pedido con un `updateMany` condicional (`paymentReviewAt IS NULL`) y solo ese
+  envía el correo interno `payment_review_admin` al correo de contacto de la
+  empresa; los reintentos de la pasarela no repiten el correo. El detalle del
+  pedido muestra el aviso en rojo y el motivo de la pasarela.
+
 ##### Carritos abandonados — `/admin/analitica/carritos-abandonados`
 Solo Super Admin (`requireAdmin()` sin área, y el proxy la bloquea a los
 operadores). `checkout-recovery.service.ts` lista los pedidos sin pago
@@ -1055,6 +1075,7 @@ Basado en `MANUAL_MARCA.md` (rojo 10 % solo para acentos y CTA, grises 60 %, neg
 
 - **Componente Oficial (`AddiWidget`):** Carga el web component `<addi-widget>` oficial (`https://s3.amazonaws.com/widgets.addi.com/bundle.min.js`) mediante `next/script` con estrategia `afterInteractive` y nonce de la CSP.
 - **Configuración Dinámica:** Consulta server-side `https://channels-public-api.addi.com/allies/{ally_slug}/config?requestedamount={monto}` (`src/server/services/addi-config.service.ts`) con caché corto y tolerancia a fallos.
+- **Respaldo si el servidor no puede leer la configuración:** cuando esa consulta falla (error de red, 403 por firewall, respuesta inválida), `getAddiWidgetEvaluation` no oculta Addi: devuelve `available: true` con `source: "fallback"` y el rango `ADDI_MIN_AMOUNT`–`ADDI_MAX_AMOUNT` (por defecto 50.000–3.000.000 COP; valores inválidos o mínimo mayor que máximo vuelven a los de por defecto). El widget oficial consulta a Addi desde el navegador y el pago lo valida Addi al iniciar. Si la consulta sí responde, manda la respuesta de Addi (aliado inactivo sigue oculto).
 - **Validación de Elegibilidad:**
   - Si el aliado está inactivo (`isActiveAlly = false`) o la política no es visible (`policy.isVisible = false`), el widget se oculta.
   - Si el monto se encuentra fuera del rango crediticio (`[minAmount, maxAmount]`), se despliega un aviso accesible ("Addi aplica para compras entre X y Y") sin inventar cuotas ni ocultar la información.
@@ -1062,7 +1083,10 @@ Basado en `MANUAL_MARCA.md` (rojo 10 % solo para acentos y CTA, grises 60 %, neg
 - **Variables de Entorno:**
   - `ADDI_ALLY_SLUG`: Slug del aliado comercial asignado por Addi (por defecto `onestar-ecommerce`). Solo para el widget.
   - Pago (`src/server/services/addi-payment.service.ts`): `ADDI_API_URL`, `ADDI_AUTH_URL`, `ADDI_AUDIENCE` (solo staging), `ADDI_CLIENT_ID`, `ADDI_CLIENT_SECRET`. Sin ellas el botón "Pagar a cuotas con Addi" responde error y no se llama a Addi.
+  - Respaldo del widget: `ADDI_MIN_AMOUNT` y `ADDI_MAX_AMOUNT` (pesos enteros, opcionales). Solo se usan si el servidor no puede leer la configuración pública de Addi.
   - Callback `POST /api/addi/callback`: `ADDI_CALLBACK_USER` y `ADDI_CALLBACK_PASSWORD` (Basic auth). Sin ellas responde 503. Reutiliza `applyPaymentNotification` (idempotente) y devuelve el mismo JSON recibido.
+  - Estados del callback: `APPROVED` → aprobado; `REJECTED`/`DECLINED` → rechazado (cancela el pedido, libera stock y cupón, correo de pago rechazado); `ABANDONED` → abandonado (libera la reserva, el pedido sigue abierto para pagar con otra pasarela, sin correo); `INTERNAL_ERROR` → fallido.
+  - Al aprobarse cualquier pago, `applyPaymentNotification` corrige `Order.paymentMethod` a la pasarela que de verdad cobró (`epayco`, `addi` o `mercadopago`) antes de marcar `PAID`.
 
 ## Integración con Mercado Pago (Checkout Pro, API de Orders)
 

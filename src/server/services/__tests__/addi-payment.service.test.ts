@@ -79,7 +79,7 @@ describe("addiStatusToPaymentCode", () => {
     ["approved", "1"],
     ["REJECTED", "2"],
     ["DECLINED", "2"],
-    ["ABANDONED", "2"],
+    ["ABANDONED", "10"],
     ["INTERNAL_ERROR", "4"],
     ["PENDING", "3"],
     ["DESCONOCIDO", "3"],

@@ -181,8 +181,12 @@ export function addiStatusToPaymentCode(status: string): string {
       return EpaycoStatus.ACCEPTED
     case "REJECTED":
     case "DECLINED":
-    case "ABANDONED":
       return EpaycoStatus.REJECTED
+    case "ABANDONED":
+      // El cliente no terminó la solicitud (a veces se devuelve y paga con
+      // otra pasarela). Ese intento murió, pero no es un rechazo: el pedido
+      // sigue abierto, se libera la reserva y no se le avisa "pago rechazado".
+      return EpaycoStatus.ABANDONED
     case "INTERNAL_ERROR":
       return EpaycoStatus.FAILED
     default:

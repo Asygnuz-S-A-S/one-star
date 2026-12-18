@@ -17,6 +17,8 @@ export interface EpaycoWebhookPayload {
   x_signature?: string
   /** "TRUE" cuando ePayco procesó la transacción en modo de pruebas. */
   x_test_request?: string
+  /** Motivo en palabras de ePayco (p. ej. «Fondos Insuficientes»). Se guarda para medir rechazos. */
+  x_response_reason_text?: string
 }
 
 /** Lo mínimo que un mapa de formulario necesita exponer para ser parseado. */
@@ -53,6 +55,7 @@ export function parseEpaycoWebhookPayload(formData: FormDataLike): EpaycoWebhook
     x_invoice: readField(formData, "x_id_invoice", "x_id_factura", "x_invoice"),
     x_signature: readField(formData, "x_signature"),
     x_test_request: readField(formData, "x_test_request"),
+    x_response_reason_text: readField(formData, "x_response_reason_text"),
   }
 }
 
@@ -232,6 +235,8 @@ export interface EpaycoTransaction {
   codResponse: string
   transactionState: string
   testRequest: string
+  /** Motivo en palabras de ePayco (`x_response_reason_text`); vacío si no lo manda. */
+  responseReason: string
 }
 
 interface EpaycoValidationResponse {
@@ -279,6 +284,7 @@ export async function fetchEpaycoTransaction(refPayco: string): Promise<EpaycoTr
       codResponse: asString(data.x_cod_response),
       transactionState: asString(data.x_transaction_state),
       testRequest: asString(data.x_test_request),
+      responseReason: asString(data.x_response_reason_text),
     }
   } catch (error) {
     console.error(`[epayco] No se pudo consultar la referencia ${refPayco}:`, error)
