@@ -11,6 +11,10 @@ import {
   type TextUpdateMode,
 } from "@/server/services/product-import.service"
 import { setPhysicalStoreStock } from "@/server/services/store-inventory.service"
+import {
+  listPhotoDownloadBrands,
+  type PhotoBrandOption,
+} from "@/server/services/product-photo-download.service"
 
 export interface ImportActionResult<T> {
   success: boolean
@@ -88,6 +92,16 @@ export async function copyWebStockToStoresAction(): Promise<
     const result = await setPhysicalStoreStock({ copiarStockWeb: true })
     revalidatePath("/", "layout")
     return { success: true, data: { tiendas: result.tiendas, variantes: result.variantes } }
+  } catch (error: unknown) {
+    return { success: false, error: getErrorMessage(error) }
+  }
+}
+
+/** Marcas con fotos publicadas, para el selector de «Descargar fotos (.zip)». */
+export async function getPhotoDownloadBrandsAction(): Promise<ImportActionResult<PhotoBrandOption[]>> {
+  try {
+    await requireAdmin("inventory")
+    return { success: true, data: await listPhotoDownloadBrands() }
   } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) }
   }
