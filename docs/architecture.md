@@ -1055,6 +1055,7 @@ Basado en `MANUAL_MARCA.md` (rojo 10 % solo para acentos y CTA, grises 60 %, neg
 
 - **Componente Oficial (`AddiWidget`):** Carga el web component `<addi-widget>` oficial (`https://s3.amazonaws.com/widgets.addi.com/bundle.min.js`) mediante `next/script` con estrategia `afterInteractive` y nonce de la CSP.
 - **Configuración Dinámica:** Consulta server-side `https://channels-public-api.addi.com/allies/{ally_slug}/config?requestedamount={monto}` (`src/server/services/addi-config.service.ts`) con caché corto y tolerancia a fallos.
+- **Respaldo si el servidor no puede leer la configuración:** cuando esa consulta falla (error de red, 403 por firewall, respuesta inválida), `getAddiWidgetEvaluation` no oculta Addi: devuelve `available: true` con `source: "fallback"` y el rango `ADDI_MIN_AMOUNT`–`ADDI_MAX_AMOUNT` (por defecto 50.000–3.000.000 COP; valores inválidos o mínimo mayor que máximo vuelven a los de por defecto). El widget oficial consulta a Addi desde el navegador y el pago lo valida Addi al iniciar. Si la consulta sí responde, manda la respuesta de Addi (aliado inactivo sigue oculto).
 - **Validación de Elegibilidad:**
   - Si el aliado está inactivo (`isActiveAlly = false`) o la política no es visible (`policy.isVisible = false`), el widget se oculta.
   - Si el monto se encuentra fuera del rango crediticio (`[minAmount, maxAmount]`), se despliega un aviso accesible ("Addi aplica para compras entre X y Y") sin inventar cuotas ni ocultar la información.
@@ -1062,7 +1063,10 @@ Basado en `MANUAL_MARCA.md` (rojo 10 % solo para acentos y CTA, grises 60 %, neg
 - **Variables de Entorno:**
   - `ADDI_ALLY_SLUG`: Slug del aliado comercial asignado por Addi (por defecto `onestar-ecommerce`). Solo para el widget.
   - Pago (`src/server/services/addi-payment.service.ts`): `ADDI_API_URL`, `ADDI_AUTH_URL`, `ADDI_AUDIENCE` (solo staging), `ADDI_CLIENT_ID`, `ADDI_CLIENT_SECRET`. Sin ellas el botón "Pagar a cuotas con Addi" responde error y no se llama a Addi.
+  - Respaldo del widget: `ADDI_MIN_AMOUNT` y `ADDI_MAX_AMOUNT` (pesos enteros, opcionales). Solo se usan si el servidor no puede leer la configuración pública de Addi.
   - Callback `POST /api/addi/callback`: `ADDI_CALLBACK_USER` y `ADDI_CALLBACK_PASSWORD` (Basic auth). Sin ellas responde 503. Reutiliza `applyPaymentNotification` (idempotente) y devuelve el mismo JSON recibido.
+  - Estados del callback: `APPROVED` → aprobado; `REJECTED`/`DECLINED` → rechazado (cancela el pedido, libera stock y cupón, correo de pago rechazado); `ABANDONED` → abandonado (libera la reserva, el pedido sigue abierto para pagar con otra pasarela, sin correo); `INTERNAL_ERROR` → fallido.
+  - Al aprobarse cualquier pago, `applyPaymentNotification` corrige `Order.paymentMethod` a la pasarela que de verdad cobró (`epayco`, `addi` o `mercadopago`) antes de marcar `PAID`.
 
 ## Integración con Mercado Pago (Checkout Pro, API de Orders)
 

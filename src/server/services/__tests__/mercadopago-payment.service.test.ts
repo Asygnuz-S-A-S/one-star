@@ -247,6 +247,7 @@ describe("estados", () => {
       refPayco: "ORD01ABC",
       amount: "1000.00",
       codResponse: "1",
+      paymentMethod: "mercadopago",
     })
   })
 

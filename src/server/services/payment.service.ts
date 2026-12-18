@@ -11,6 +11,7 @@ import {
 import {
   findOrdersByPaymentReference,
   releaseOrderStockReservation,
+  updateOrderPaymentMethod,
   updateOrderPaymentReference,
 } from "../repositories/order.repository"
 import { sendMetaPurchaseForOrder } from "./meta-conversions.service"
@@ -31,7 +32,15 @@ export interface PaymentNotification {
   codResponse: string
   /** Valor de `x_test_request` que reporta ePayco. */
   testRequest?: string
+  /**
+   * Pasarela que reporta el resultado. Al aprobarse, el pedido queda con esta
+   * pasarela aunque el cliente hubiera empezado con otra (p. ej. abrió Addi,
+   * se devolvió y pagó con ePayco).
+   */
+  paymentMethod?: PaymentProvider
 }
+
+export type PaymentProvider = "epayco" | "addi" | "mercadopago"
 
 export type PaymentOutcome =
   | "test_ignored"
@@ -144,6 +153,9 @@ export async function applyPaymentNotification(
         )
         // El pedido queda PENDING para revisión manual.
         return { outcome: "amount_mismatch", order }
+      }
+      if (notification.paymentMethod && order.paymentMethod !== notification.paymentMethod) {
+        await updateOrderPaymentMethod(order.id, notification.paymentMethod)
       }
       await changeOrderStatus(order.id, "PAID")
       const paidOrder = (await getOrderById(order.id)) ?? order
@@ -277,7 +289,7 @@ export async function applyWebhookPaymentNotification(
   if (historyProblem) return rejectNotification(notification, historyProblem)
 
   if (!marksPaid) {
-    const result = await applyPaymentNotification(notification)
+    const result = await applyPaymentNotification({ ...notification, paymentMethod: "epayco" })
     return { ...result, verification: "not_needed" }
   }
 
@@ -289,7 +301,7 @@ export async function applyWebhookPaymentNotification(
     console.warn(
       `[payment] Pago confirmado SIN verificación externa (la consulta a ePayco no respondió): pedido=${notification.orderId} ref=${notification.refPayco}`
     )
-    const result = await applyPaymentNotification(notification)
+    const result = await applyPaymentNotification({ ...notification, paymentMethod: "epayco" })
     return { ...result, verification: "unverified" }
   }
 
@@ -311,6 +323,7 @@ export async function applyWebhookPaymentNotification(
     amount: transaction.amount,
     codResponse: transaction.codResponse,
     testRequest: transaction.testRequest,
+    paymentMethod: "epayco",
   })
   return { ...result, verification: "verified" }
 }
@@ -371,6 +384,7 @@ export async function confirmPaymentByReference(
     amount: transaction.amount,
     codResponse: transaction.codResponse,
     testRequest: transaction.testRequest,
+    paymentMethod: "epayco",
   })
 
   return {

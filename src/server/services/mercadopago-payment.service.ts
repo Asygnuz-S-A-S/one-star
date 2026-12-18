@@ -270,6 +270,7 @@ export function mercadoPagoOrderToNotification(mpOrder: MercadoPagoOrder): Payme
     // Al aprobar se compara lo efectivamente pagado contra el total del pedido.
     amount: code === EpaycoStatus.ACCEPTED ? mpOrder.totalPaidAmount || "0" : mpOrder.totalAmount,
     codResponse: code,
+    paymentMethod: "mercadopago",
   }
 }
 

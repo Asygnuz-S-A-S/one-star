@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   closeOrderWithoutPayment: vi.fn(),
   sendOrderConfirmation: vi.fn(),
   updateOrderPaymentReference: vi.fn(),
+  updateOrderPaymentMethod: vi.fn(),
   releaseOrderStockReservation: vi.fn(),
   findOrdersByPaymentReference: vi.fn(),
   sendMetaPurchaseForOrder: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock("@/server/services/order.service", () => ({
 }))
 vi.mock("@/server/repositories/order.repository", () => ({
   updateOrderPaymentReference: mocks.updateOrderPaymentReference,
+  updateOrderPaymentMethod: mocks.updateOrderPaymentMethod,
   releaseOrderStockReservation: mocks.releaseOrderStockReservation,
   findOrdersByPaymentReference: mocks.findOrdersByPaymentReference,
 }))
@@ -707,5 +709,106 @@ describe("confirmMercadoPagoOrder", () => {
     const result = await confirmMercadoPagoOrder("ORD01ABC", "order-1")
     expect(result.status).toBe("rejected")
     expect(mocks.closeOrderWithoutPayment).toHaveBeenCalledWith("order-1", "REJECTED")
+  })
+})
+
+describe("pasarela con la que se pagó", () => {
+  const epaycoApproved = {
+    refPayco: "ref-1",
+    transactionId: "tx-1",
+    invoice: "order-1",
+    amount: "150000.00",
+    currencyCode: "COP",
+    codResponse: "1",
+    transactionState: "Aceptada",
+    testRequest: "FALSE",
+  }
+  const startedWithAddi = { ...pendingOrder, paymentMethod: "addi" }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv("NEXT_PUBLIC_EPAYCO_TEST", "false")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.sendOrderConfirmation.mockResolvedValue(undefined)
+    mocks.sendMetaPurchaseForOrder.mockResolvedValue({ sent: true })
+    mocks.updateOrderPaymentReference.mockResolvedValue({})
+    mocks.updateOrderPaymentMethod.mockResolvedValue({})
+    mocks.changeOrderStatus.mockResolvedValue(undefined)
+    mocks.closeOrderWithoutPayment.mockResolvedValue(true)
+    mocks.findOrdersByPaymentReference.mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("empezó con Addi y pagó con ePayco (webhook): el pedido queda como ePayco", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue(epaycoApproved)
+    mocks.getOrderById.mockResolvedValueOnce(startedWithAddi).mockResolvedValueOnce(paidOrder)
+
+    const result = await applyWebhookPaymentNotification({ ...accepted, testRequest: "FALSE" })
+
+    expect(result.outcome).toBe("paid")
+    expect(mocks.updateOrderPaymentMethod).toHaveBeenCalledWith("order-1", "epayco")
+    expect(mocks.updateOrderPaymentMethod.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.changeOrderStatus.mock.invocationCallOrder[0]
+    )
+  })
+
+  it("empezó con Mercado Pago y pagó con ePayco (retorno con ref_payco): queda como ePayco", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue(epaycoApproved)
+    mocks.getOrderById
+      .mockResolvedValueOnce({ ...pendingOrder, paymentMethod: "mercadopago" })
+      .mockResolvedValueOnce(paidOrder)
+
+    await confirmPaymentByReference("ref-1", "order-1")
+
+    expect(mocks.updateOrderPaymentMethod).toHaveBeenCalledWith("order-1", "epayco")
+  })
+
+  it("si ya estaba con la misma pasarela no reescribe nada", async () => {
+    mocks.getOrderById
+      .mockResolvedValueOnce({ ...pendingOrder, paymentMethod: "addi" })
+      .mockResolvedValueOnce(paidOrder)
+
+    await applyPaymentNotification({ ...accepted, paymentMethod: "addi" })
+
+    expect(mocks.updateOrderPaymentMethod).not.toHaveBeenCalled()
+    expect(mocks.changeOrderStatus).toHaveBeenCalledWith("order-1", "PAID")
+  })
+
+  it("un rechazo de ePayco no cambia la pasarela guardada", async () => {
+    mocks.getOrderById.mockResolvedValue(startedWithAddi)
+
+    await applyWebhookPaymentNotification({ ...accepted, codResponse: "2" })
+
+    expect(mocks.updateOrderPaymentMethod).not.toHaveBeenCalled()
+    expect(mocks.closeOrderWithoutPayment).toHaveBeenCalledWith("order-1", "REJECTED")
+  })
+
+  it("un monto que no cuadra no cambia la pasarela", async () => {
+    mocks.getOrderById.mockResolvedValue(startedWithAddi)
+
+    const result = await applyPaymentNotification({ ...accepted, amount: "1000", paymentMethod: "epayco" })
+
+    expect(result.outcome).toBe("amount_mismatch")
+    expect(mocks.updateOrderPaymentMethod).not.toHaveBeenCalled()
+  })
+
+  it("Mercado Pago aprobado marca el pedido como Mercado Pago", async () => {
+    mocks.fetchMercadoPagoOrder.mockResolvedValue({
+      id: "ORD01ABC",
+      status: "processed",
+      statusDetail: "accredited",
+      externalReference: "order-1",
+      totalAmount: "150000.00",
+      totalPaidAmount: "150000.00",
+    })
+    mocks.getOrderById.mockResolvedValueOnce({ ...pendingOrder, paymentMethod: "epayco" }).mockResolvedValue(paidOrder)
+
+    await confirmMercadoPagoOrder("ORD01ABC", "order-1")
+
+    expect(mocks.updateOrderPaymentMethod).toHaveBeenCalledWith("order-1", "mercadopago")
   })
 })

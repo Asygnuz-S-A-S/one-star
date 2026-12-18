@@ -33,6 +33,13 @@ export interface AddiWidgetEvaluation {
   outOfRangeNotice?: string
   widgetVersion?: string
   widgetShowPreapproval?: boolean
+  /**
+   * "addi": rango leído de la API pública de Addi.
+   * "fallback": el servidor no pudo leerla (p. ej. su firewall bloqueó la IP)
+   * y se usa el rango fijo de ADDI_MIN_AMOUNT / ADDI_MAX_AMOUNT. El widget
+   * oficial igual consulta a Addi desde el navegador del cliente.
+   */
+  source?: "addi" | "fallback"
 }
 
 export function getAddiAllySlug(): string {
@@ -53,6 +60,8 @@ export function getAddiAllySlug(): string {
  * - Consultas simultáneas comparten la misma petición.
  */
 const REFERENCE_AMOUNT = 100000
+const DEFAULT_FALLBACK_MIN_AMOUNT = 50000
+const DEFAULT_FALLBACK_MAX_AMOUNT = 3000000
 const SUCCESS_TTL_MS = 30 * 60 * 1000
 const FAILURE_TTL_MS = 5 * 60 * 1000
 const BLOCKED_TTL_MS = 15 * 60 * 1000
@@ -126,6 +135,50 @@ export async function fetchAddiConfig(
   return request
 }
 
+function readPositiveAmount(value: string | undefined, fallback: number): number {
+  const parsed = Number(value?.trim())
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : fallback
+}
+
+/**
+ * Rango que se usa cuando el servidor no logra leer la configuración de Addi.
+ * Por defecto 50.000 a 3.000.000 COP, el rango publicado por Addi para el
+ * aliado. Si las variables vienen mal (mínimo mayor que máximo), se ignoran.
+ */
+export function getAddiFallbackRange(): { minAmount: number; maxAmount: number } {
+  const minAmount = readPositiveAmount(process.env.ADDI_MIN_AMOUNT, DEFAULT_FALLBACK_MIN_AMOUNT)
+  const maxAmount = readPositiveAmount(process.env.ADDI_MAX_AMOUNT, DEFAULT_FALLBACK_MAX_AMOUNT)
+  if (minAmount > maxAmount) {
+    return { minAmount: DEFAULT_FALLBACK_MIN_AMOUNT, maxAmount: DEFAULT_FALLBACK_MAX_AMOUNT }
+  }
+  return { minAmount, maxAmount }
+}
+
+const copFormatter = new Intl.NumberFormat("es-CO", {
+  style: "currency",
+  currency: "COP",
+  maximumFractionDigits: 0,
+})
+
+function evaluateRange(
+  allySlug: string,
+  requestedAmount: number,
+  minAmount: number,
+  maxAmount: number
+): Pick<AddiWidgetEvaluation, "allySlug" | "requestedAmount" | "minAmount" | "maxAmount" | "inRange" | "outOfRangeNotice"> {
+  const inRange = requestedAmount >= minAmount && requestedAmount <= maxAmount
+  return {
+    allySlug,
+    requestedAmount,
+    minAmount,
+    maxAmount,
+    inRange,
+    outOfRangeNotice: inRange
+      ? undefined
+      : `Addi aplica para compras entre ${copFormatter.format(minAmount)} y ${copFormatter.format(maxAmount)}`,
+  }
+}
+
 export async function getAddiWidgetEvaluation(
   requestedAmount: number,
   overrideAllySlug?: string
@@ -134,7 +187,15 @@ export async function getAddiWidgetEvaluation(
   const config = await fetchAddiConfig(allySlug)
 
   if (!config) {
-    return null
+    // Sin la configuración (Addi bloqueó la IP del servidor o no respondió) no
+    // se esconde Addi: se usa el rango fijo y el widget oficial consulta a
+    // Addi desde el navegador del cliente.
+    const { minAmount, maxAmount } = getAddiFallbackRange()
+    return {
+      available: true,
+      ...evaluateRange(allySlug, requestedAmount, minAmount, maxAmount),
+      source: "fallback",
+    }
   }
 
   // Si isActiveAlly es false o policy.isVisible es false, no muestres el widget
@@ -147,33 +208,15 @@ export async function getAddiWidgetEvaluation(
       minAmount: config.minAmount,
       maxAmount: config.maxAmount,
       inRange: false,
+      source: "addi",
     }
-  }
-
-  const inRange = requestedAmount >= config.minAmount && requestedAmount <= config.maxAmount
-
-  const formatter = new Intl.NumberFormat("es-CO", {
-    style: "currency",
-    currency: "COP",
-    maximumFractionDigits: 0,
-  })
-
-  let outOfRangeNotice: string | undefined
-  if (!inRange) {
-    outOfRangeNotice = `Addi aplica para compras entre ${formatter.format(
-      config.minAmount
-    )} y ${formatter.format(config.maxAmount)}`
   }
 
   return {
     available: true,
-    allySlug,
-    requestedAmount,
-    minAmount: config.minAmount,
-    maxAmount: config.maxAmount,
-    inRange,
-    outOfRangeNotice,
+    ...evaluateRange(allySlug, requestedAmount, config.minAmount, config.maxAmount),
     widgetVersion: config.widgetConfig?.widgetVersion,
     widgetShowPreapproval: config.widgetConfig?.widgetShowPreapproval,
+    source: "addi",
   }
 }

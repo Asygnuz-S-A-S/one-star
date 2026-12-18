@@ -20,3 +20,19 @@ export function toColombiaDateInput(value: string | null | undefined): string {
 
   return `${parts.year}-${parts.month}-${parts.day}`
 }
+
+/**
+ * Fecha "dd/MM/yyyy" en hora de Colombia. Sirve para mostrar fechas guardadas
+ * como límite de día en Colombia (p. ej. el final inclusivo de un cupón, que
+ * queda a las 04:59:59.999Z del día siguiente) sin que el navegador o el
+ * servidor las corran un día según su propia zona horaria.
+ */
+export function formatColombiaDate(value: Date | string | null | undefined): string {
+  if (!value) return ""
+
+  const iso = toColombiaDateInput(value instanceof Date ? value.toISOString() : value)
+  if (!iso) return ""
+
+  const [year, month, day] = iso.split("-")
+  return `${day}/${month}/${year}`
+}

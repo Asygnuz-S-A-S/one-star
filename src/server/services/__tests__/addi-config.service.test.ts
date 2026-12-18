@@ -7,6 +7,7 @@ import {
   getAddiWidgetEvaluation,
   clearAddiConfigCacheForTesting,
   getAddiAllySlug,
+  getAddiFallbackRange,
 } from "../addi-config.service"
 
 const mockActiveResponse = {
@@ -139,7 +140,7 @@ describe("Addi Config Service", () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("Network timeout")) as unknown as typeof fetch
 
     const result = await getAddiWidgetEvaluation(200000)
-    expect(result).toBeNull()
+    expect(result).toMatchObject({ available: true, inRange: true, source: "fallback" })
 
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
@@ -182,7 +183,7 @@ describe("Addi Config Service", () => {
     global.fetch = fetchMock as unknown as typeof fetch
 
     for (let i = 0; i < 20; i++) {
-      expect(await getAddiWidgetEvaluation(200000 + i)).toBeNull()
+      expect((await getAddiWidgetEvaluation(200000 + i))?.source).toBe("fallback")
     }
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -220,5 +221,80 @@ describe("Addi Config Service", () => {
     nowSpy.mockReturnValue(start + 6 * 60 * 1000)
     expect(await fetchAddiConfig()).toEqual(mockActiveResponse)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  describe("respaldo cuando el servidor no puede leer la configuración de Addi", () => {
+    afterEach(() => {
+      delete process.env.ADDI_MIN_AMOUNT
+      delete process.env.ADDI_MAX_AMOUNT
+    })
+
+    it("si Addi bloquea la IP (403) muestra Addi con el rango fijo en vez de esconderlo", async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403 }) as unknown as typeof fetch
+
+      const result = await getAddiWidgetEvaluation(180000)
+
+      expect(result).toMatchObject({
+        available: true,
+        inRange: true,
+        minAmount: 50000,
+        maxAmount: 3000000,
+        allySlug: "onestar-ecommerce",
+        source: "fallback",
+      })
+      expect(result?.outOfRangeNotice).toBeUndefined()
+    })
+
+    it("con el rango fijo, un monto fuera de rango muestra el aviso", async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500 }) as unknown as typeof fetch
+
+      const result = await getAddiWidgetEvaluation(30000)
+
+      expect(result?.available).toBe(true)
+      expect(result?.inRange).toBe(false)
+      expect(result?.outOfRangeNotice).toContain("Addi aplica para compras entre")
+    })
+
+    it("toma el rango de ADDI_MIN_AMOUNT y ADDI_MAX_AMOUNT", async () => {
+      process.env.ADDI_MIN_AMOUNT = "80000"
+      process.env.ADDI_MAX_AMOUNT = "1500000"
+      global.fetch = vi.fn().mockRejectedValue(new Error("ECONNRESET")) as unknown as typeof fetch
+
+      expect((await getAddiWidgetEvaluation(60000))?.inRange).toBe(false)
+      expect((await getAddiWidgetEvaluation(900000))?.inRange).toBe(true)
+      expect((await getAddiWidgetEvaluation(2000000))?.inRange).toBe(false)
+    })
+
+    it("ignora valores inválidos o un mínimo mayor que el máximo", () => {
+      process.env.ADDI_MIN_AMOUNT = "abc"
+      process.env.ADDI_MAX_AMOUNT = "-5"
+      expect(getAddiFallbackRange()).toEqual({ minAmount: 50000, maxAmount: 3000000 })
+
+      process.env.ADDI_MIN_AMOUNT = "4000000"
+      process.env.ADDI_MAX_AMOUNT = "1000000"
+      expect(getAddiFallbackRange()).toEqual({ minAmount: 50000, maxAmount: 3000000 })
+    })
+
+    it("si Addi sí responde, manda su configuración y no el respaldo", async () => {
+      process.env.ADDI_MIN_AMOUNT = "999999"
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => mockActiveResponse,
+      }) as unknown as typeof fetch
+
+      const result = await getAddiWidgetEvaluation(180000)
+      expect(result).toMatchObject({ source: "addi", minAmount: 50000, inRange: true })
+    })
+
+    it("un aliado inactivo según Addi sigue oculto aunque exista el respaldo", async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ ...mockActiveResponse, isActiveAlly: false }),
+      }) as unknown as typeof fetch
+
+      expect((await getAddiWidgetEvaluation(180000))?.available).toBe(false)
+    })
   })
 })
