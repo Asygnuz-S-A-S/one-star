@@ -63,6 +63,7 @@ describe("POST /api/mercadopago/webhook", () => {
       refPayco: "ORD01ABC",
       amount: "409000.00",
       codResponse: "1",
+      paymentMethod: "mercadopago",
     })
   })
 

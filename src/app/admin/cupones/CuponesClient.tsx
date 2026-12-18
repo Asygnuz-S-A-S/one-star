@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import CouponForm from "@/components/admin/CouponForm"
 import { toggleCouponActive } from "./actions"
-import { formatDate } from "@/lib/dates"
+import { formatColombiaDate } from "@/lib/colombia-date"
 
 interface Category {
   id: string
@@ -105,7 +105,7 @@ export default function CuponesClient({ coupons, categories }: Props) {
                     {coupon.usedCount}{coupon.maxUses ? ` / ${coupon.maxUses}` : " / ∞"} usos
                   </p>
                   <p className={`mt-1 text-sm ${isExpired ? "text-[#E31C23]" : "text-[#4A4A4A]"}`}>
-                    Válido hasta {formatDate(coupon.validUntil)}
+                    Válido hasta {formatColombiaDate(coupon.validUntil)}
                   </p>
                   <button
                     type="button"
@@ -164,7 +164,7 @@ export default function CuponesClient({ coupons, categories }: Props) {
                       </td>
                       <td className="px-4 py-3 text-[#4A4A4A] whitespace-nowrap">
                         <span className={isExpired ? "text-[#E31C23]" : ""}>
-                          {formatDate(coupon.validUntil)}
+                          {formatColombiaDate(coupon.validUntil)}
                         </span>
                       </td>
                       <td className="px-4 py-3">

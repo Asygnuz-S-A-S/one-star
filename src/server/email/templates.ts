@@ -570,3 +570,56 @@ export function customerPasswordResetEmail(params: {
     html: layout(inner, "Enlace para restablecer tu contraseña de One Star."),
   }
 }
+
+const PAYMENT_REVIEW_COPY: Record<"late_approval" | "amount_mismatch", { title: string; body: string }> = {
+  late_approval: {
+    title: "Se cobró un pedido que ya estaba cancelado",
+    body: "La pasarela aprobó un pago para un pedido que la tienda ya había cerrado (rechazo anterior, vencimiento o cancelación). El dinero sí se cobró, pero el pedido no se despachará solo. Revisa si se entrega o si se devuelve el dinero.",
+  },
+  amount_mismatch: {
+    title: "El monto cobrado no coincide con el pedido",
+    body: "La pasarela aprobó un pago por un valor distinto al total del pedido. El pedido sigue pendiente hasta que alguien lo revise.",
+  },
+}
+
+const PAYMENT_METHOD_LABEL: Record<string, string> = {
+  epayco: "ePayco",
+  addi: "Addi",
+  mercadopago: "Mercado Pago",
+}
+
+/** Aviso interno: un pago aprobado necesita revisión a mano (cobro tardío o monto distinto). */
+export function paymentReviewAdminEmail(params: {
+  orderId: string
+  reviewReason: "late_approval" | "amount_mismatch"
+  paymentMethod: string | null
+  paymentReference: string | null
+  orderTotal: number
+  paidAmount: number | null
+  orderUrl?: string
+  copy?: EmailCopy
+}): EmailContent {
+  const shortId = params.orderId.slice(-8).toUpperCase()
+  const vars = { pedido: shortId }
+  const text = PAYMENT_REVIEW_COPY[params.reviewReason]
+  const gateway = params.paymentMethod ? PAYMENT_METHOD_LABEL[params.paymentMethod] ?? params.paymentMethod : "Sin dato"
+  const row = (label: string, value: string) =>
+    `<p style="margin:0 0 8px;font-size:14px;"><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`
+  const inner = `
+    <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;">${escapeHtml(text.title)}</h1>
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:${COLOR.text};">
+      ${introOr(params.copy, vars, escapeHtml(text.body))}
+    </p>
+    <div style="background:#F9F9F9;border:1px solid #E0E0E0;border-radius:8px;padding:16px;margin:16px 0;">
+      ${row("Pedido", `#${shortId}`)}
+      ${row("Pasarela", gateway)}
+      ${row("Referencia de la pasarela", params.paymentReference || "Sin dato")}
+      ${row("Total del pedido", currencyCOP.format(params.orderTotal))}
+      ${row("Monto cobrado", params.paidAmount === null ? "Sin dato" : currencyCOP.format(params.paidAmount))}
+    </div>
+    ${params.orderUrl ? button(params.orderUrl, "VER EL PEDIDO") : ""}`
+  return {
+    subject: subjectOr(params.copy, vars, `[Pagos] Revisar el pedido #${shortId}: ${text.title.toLowerCase()}`),
+    html: layout(inner, `${text.title}: pedido #${shortId}`),
+  }
+}

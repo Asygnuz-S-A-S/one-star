@@ -70,6 +70,11 @@ export interface OrderDTO {
   paymentStatus: string
   paymentReference: string | null
   paidAt: string | null
+  /** Motivo que dio la pasarela en su última respuesta sin pago. */
+  paymentStatusReason?: string | null
+  /** `late_approval` o `amount_mismatch` cuando el pago quedó para revisión a mano. */
+  paymentReviewReason?: string | null
+  paymentReviewAt?: string | null
   shippedAt?: string | null
   readyForPickupAt?: string | null
   deliveredAt?: string | null
@@ -98,6 +103,9 @@ function mapToDTO(raw: {
   paymentStatus?: string | null
   paymentReference?: string | null
   paidAt?: Date | null
+  paymentStatusReason?: string | null
+  paymentReviewReason?: string | null
+  paymentReviewAt?: Date | null
   shippedAt?: Date | null
   readyForPickupAt?: Date | null
   deliveredAt?: Date | null
@@ -132,6 +140,9 @@ function mapToDTO(raw: {
     paymentStatus: raw.paymentStatus ?? "PENDING",
     paymentReference: raw.paymentReference ?? null,
     paidAt: raw.paidAt ? raw.paidAt.toISOString() : null,
+    paymentStatusReason: raw.paymentStatusReason ?? null,
+    paymentReviewReason: raw.paymentReviewReason ?? null,
+    paymentReviewAt: raw.paymentReviewAt ? raw.paymentReviewAt.toISOString() : null,
     shippedAt: raw.shippedAt ? raw.shippedAt.toISOString() : null,
     readyForPickupAt: raw.readyForPickupAt ? raw.readyForPickupAt.toISOString() : null,
     deliveredAt: raw.deliveredAt ? raw.deliveredAt.toISOString() : null,
