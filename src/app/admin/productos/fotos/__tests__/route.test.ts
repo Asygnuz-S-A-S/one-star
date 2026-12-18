@@ -15,13 +15,15 @@ const service = vi.hoisted(() => {
 })
 vi.mock("@/server/services/product-photo-download.service", () => service)
 
-import { GET } from "../route"
+import { GET, HEAD } from "../route"
 
 const { createProductPhotosZip, PhotoZipBusyError } = service
 
+const requestSignal = new AbortController().signal
+
 function request(query = "") {
   const url = new URL(`https://tienda.test/admin/productos/fotos${query}`)
-  return { nextUrl: url, headers: new Headers({ "x-real-ip": "10.0.0.1" }) } as unknown as NextRequest
+  return { nextUrl: url, headers: new Headers({ "x-real-ip": "10.0.0.1" }), signal: requestSignal } as unknown as NextRequest
 }
 
 beforeEach(() => {
@@ -41,7 +43,7 @@ describe("GET /admin/productos/fotos", () => {
     const res = await GET(request("?marca=brand-nb"))
 
     expect(requireAdmin).toHaveBeenCalledWith("inventory")
-    expect(createProductPhotosZip).toHaveBeenCalledWith("brand-nb")
+    expect(createProductPhotosZip).toHaveBeenCalledWith({ brandId: "brand-nb", signal: requestSignal })
     expect(res.status).toBe(200)
     expect(res.headers.get("Content-Type")).toBe("application/zip")
     expect(res.headers.get("Content-Disposition")).toBe(
@@ -57,8 +59,8 @@ describe("GET /admin/productos/fotos", () => {
     await GET(request())
     await GET(request("?marca="))
 
-    expect(createProductPhotosZip).toHaveBeenNthCalledWith(1, undefined)
-    expect(createProductPhotosZip).toHaveBeenNthCalledWith(2, undefined)
+    expect(createProductPhotosZip).toHaveBeenNthCalledWith(1, { brandId: undefined, signal: requestSignal })
+    expect(createProductPhotosZip).toHaveBeenNthCalledWith(2, { brandId: undefined, signal: requestSignal })
   })
 
   it("quien no tiene sesión de admin o permiso de inventario recibe 401 y no se arma nada", async () => {
@@ -78,7 +80,9 @@ describe("GET /admin/productos/fotos", () => {
     expect(createProductPhotosZip).not.toHaveBeenCalled()
   })
 
-  it("cuenta las descargas por persona y responde 429 al pasar el tope por hora", async () => {
+  it("cuenta las descargas por persona y, al pasar el tope por hora, corta el ZIP ya armado y responde 429", async () => {
+    const cancel = vi.fn(async () => {})
+    createProductPhotosZip.mockResolvedValue({ fileName: "f.zip", photos: 1, stream: { cancel } })
     consumePublicRateLimit.mockResolvedValue({ allowed: false, retryAfterSeconds: 1200 })
 
     const res = await GET(request())
@@ -90,7 +94,7 @@ describe("GET /admin/productos/fotos", () => {
     )
     expect(res.status).toBe(429)
     expect(res.headers.get("Retry-After")).toBe("1200")
-    expect(createProductPhotosZip).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledTimes(1)
   })
 
   it("si el limitador falla, no bloquea la descarga", async () => {
@@ -110,6 +114,7 @@ describe("GET /admin/productos/fotos", () => {
     expect(res.status).toBe(429)
     expect(res.headers.get("Retry-After")).toBe("60")
     expect(await res.text()).toContain("otras descargas")
+    expect(consumePublicRateLimit).not.toHaveBeenCalled()
   })
 
   it("si no hay fotos publicadas que descargar responde 404", async () => {
@@ -118,5 +123,17 @@ describe("GET /admin/productos/fotos", () => {
     const res = await GET(request("?marca=brand-sin-fotos"))
 
     expect(res.status).toBe(404)
+    expect(consumePublicRateLimit).not.toHaveBeenCalled()
+  })
+})
+
+describe("HEAD /admin/productos/fotos", () => {
+  it("no está permitido y no arma ningún ZIP", async () => {
+    const res = HEAD()
+
+    expect(res.status).toBe(405)
+    expect(res.headers.get("Allow")).toBe("GET")
+    expect(requireAdmin).not.toHaveBeenCalled()
+    expect(createProductPhotosZip).not.toHaveBeenCalled()
   })
 })

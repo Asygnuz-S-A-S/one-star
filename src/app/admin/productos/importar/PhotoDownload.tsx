@@ -31,12 +31,16 @@ export function PhotoDownload() {
     }
   }, [])
 
-  const ready = brands !== null && !error
-  const totalProducts = brands?.reduce((sum, brand) => sum + brand.products, 0) ?? 0
+  const empty = brands !== null && brands.length === 0
+  const ready = brands !== null && !empty && !error
   const href = brandId
     ? `/admin/productos/fotos?marca=${encodeURIComponent(brandId)}`
     : "/admin/productos/fotos"
-  const placeholder = error ? "Marcas no disponibles" : "Cargando marcas…"
+  const placeholder = error
+    ? "Marcas no disponibles"
+    : empty
+      ? "No hay productos publicados con fotos"
+      : "Cargando marcas…"
 
   return (
     <div className="mb-6 max-w-3xl rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700">
@@ -50,7 +54,7 @@ export function PhotoDownload() {
             disabled={!ready}
             className="min-h-11 rounded-md border border-gray-300 bg-white px-3 text-gray-900 disabled:opacity-50"
           >
-            <option value="">{ready ? `Todas las marcas (${totalProducts} productos)` : placeholder}</option>
+            <option value="">{ready ? "Todas las marcas" : placeholder}</option>
             {ready &&
               brands.map((brand) => (
                 <option key={brand.id} value={brand.id}>
@@ -60,7 +64,10 @@ export function PhotoDownload() {
           </select>
         </label>
         {ready ? (
-          <a href={href} download className={`${BUTTON_CLASS} hover:bg-gray-50`}>
+          // Enlace normal a la ruta del ZIP (no <Link>: es una descarga, no una página). Sin el
+          // atributo `download`: el ZIP baja igual por su Content-Disposition, y si el servidor
+          // responde un error (límite por hora, sin fotos) se ve su mensaje.
+          <a href={href} className={`${BUTTON_CLASS} hover:bg-gray-50`}>
             Descargar fotos (.zip)
           </a>
         ) : (

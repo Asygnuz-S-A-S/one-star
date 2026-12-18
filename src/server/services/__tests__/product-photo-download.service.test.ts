@@ -157,7 +157,7 @@ describe("zipPhotosStream", () => {
       ],
       ["Vans/Otro: /uploads/x.png"],
       fetchPhoto,
-      onFinish
+      { onFinish }
     )
 
     const files = await readZip(stream)
@@ -196,7 +196,7 @@ describe("zipPhotosStream", () => {
       return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("abortada"))))
     })
     const onFinish = vi.fn()
-    const reader = zipPhotosStream(entries, [], fetchPhoto, onFinish).getReader()
+    const reader = zipPhotosStream(entries, [], fetchPhoto, { onFinish }).getReader()
 
     await reader.read()
     const callsBeforeCancel = fetchPhoto.mock.calls.length
@@ -204,6 +204,76 @@ describe("zipPhotosStream", () => {
 
     expect(signals.every((signal) => signal.aborted)).toBe(true)
     expect(fetchPhoto.mock.calls.length).toBe(callsBeforeCancel)
+    expect(onFinish).toHaveBeenCalledTimes(1)
+  })
+
+  it("si la persona se va (señal de la petición), corta las fotos en curso y avisa una sola vez", async () => {
+    const entries = Array.from({ length: 10 }, (_, index) => ({ path: `On/P/${index}`, url: `${CLOUDINARY}/${index}` }))
+    const signals: AbortSignal[] = []
+    const fetchPhoto = vi.fn<PhotoFetcher>(
+      (_url, signal) =>
+        new Promise((_resolve, reject) => {
+          signals.push(signal)
+          signal.addEventListener("abort", () => reject(new Error("abortada")))
+        })
+    )
+    const request = new AbortController()
+    const onFinish = vi.fn()
+    const reader = zipPhotosStream(entries, [], fetchPhoto, { onFinish, signal: request.signal }).getReader()
+    const pending = reader.read()
+    // Deja que arranquen las primeras descargas antes de que la persona se vaya.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    request.abort()
+
+    await expect(pending).rejects.toThrow("canceló")
+    expect(signals.length).toBeGreaterThan(0)
+    expect(signals.every((signal) => signal.aborted)).toBe(true)
+    expect(onFinish).toHaveBeenCalledTimes(1)
+  })
+
+  it("con la petición ya cancelada no pide ninguna foto", async () => {
+    const request = new AbortController()
+    request.abort()
+    const fetchPhoto = vi.fn(pngFetcher)
+    const onFinish = vi.fn()
+
+    const stream = zipPhotosStream([{ path: "On/P/01", url: `${CLOUDINARY}/a` }], [], fetchPhoto, {
+      onFinish,
+      signal: request.signal,
+    })
+
+    await expect(stream.getReader().read()).rejects.toThrow("canceló")
+    expect(onFinish).toHaveBeenCalledTimes(1)
+    expect(fetchPhoto).not.toHaveBeenCalled()
+  })
+
+  it("si nadie lee la descarga (HEAD, pestaña cerrada, cliente detenido), la corta y avisa al vencer el tiempo", async () => {
+    const entries = Array.from({ length: 10 }, (_, index) => ({ path: `On/P/${index}`, url: `${CLOUDINARY}/${index}` }))
+    const fetchPhoto = vi.fn(pngFetcher)
+    const onFinish = vi.fn()
+
+    const stream = zipPhotosStream(entries, [], fetchPhoto, { onFinish, idleTimeoutMs: 20 })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+
+    expect(onFinish).toHaveBeenCalledTimes(1)
+    const callsAfterStop = fetchPhoto.mock.calls.length
+    expect(callsAfterStop).toBeLessThan(entries.length)
+    await expect(stream.getReader().read()).rejects.toThrow("sin avanzar")
+    expect(fetchPhoto.mock.calls.length).toBe(callsAfterStop)
+  })
+
+  it("mientras se sigue leyendo a tiempo, el corte por inactividad no salta", async () => {
+    const entries = Array.from({ length: 6 }, (_, index) => ({ path: `On/P/${index}`, url: `${CLOUDINARY}/${index}` }))
+    const onFinish = vi.fn()
+    const reader = zipPhotosStream(entries, [], pngFetcher, { onFinish, idleTimeoutMs: 40 }).getReader()
+
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const { done } = await reader.read()
+      if (done) break
+    }
+
     expect(onFinish).toHaveBeenCalledTimes(1)
   })
 })
@@ -263,19 +333,31 @@ describe("fetchPhotoBytes", () => {
 })
 
 describe("createProductPhotosZip", () => {
-  it("devuelve null si no hay fotos que se puedan descargar", async () => {
+  it("devuelve null si la consulta no trae fotos", async () => {
     repo.findPublishedProductsWithPhotos.mockResolvedValue([])
     await expect(createProductPhotosZip()).resolves.toBeNull()
+  })
 
+  it("si todas las fotos están fuera de los hosts permitidos, el ZIP solo trae el .txt que las lista", async () => {
     repo.findPublishedProductsWithPhotos.mockResolvedValue([product({ images: [{ url: "/uploads/x.png" }] })])
-    await expect(createProductPhotosZip()).resolves.toBeNull()
+
+    const download = await createProductPhotosZip({ fetchPhoto: pngFetcher })
+
+    expect(download?.photos).toBe(0)
+    const files = await readZip(download!.stream)
+    expect(Object.keys(files)).toEqual([FAILED_PHOTOS_FILE])
+    expect(strFromU8(files[FAILED_PHOTOS_FILE])).toBe(`${FOLDER}: /uploads/x.png\n`)
   })
 
   it("nombra el archivo con la marca y la fecha de Colombia", async () => {
     repo.findPublishedProductsWithPhotos.mockResolvedValue([product()])
 
     // 19 dic a las 02:00 UTC todavía es 18 dic en Colombia.
-    const download = await createProductPhotosZip("brand-nb", new Date("2026-12-19T02:00:00Z"), pngFetcher)
+    const download = await createProductPhotosZip({
+      brandId: "brand-nb",
+      now: new Date("2026-12-19T02:00:00Z"),
+      fetchPhoto: pngFetcher,
+    })
 
     expect(repo.findPublishedProductsWithPhotos).toHaveBeenCalledWith("brand-nb")
     expect(download?.fileName).toBe("fotos-one-star-new-balance-2026-12-18.zip")
@@ -286,7 +368,7 @@ describe("createProductPhotosZip", () => {
 
   it("sin marca, el archivo se llama fotos-one-star-<fecha>.zip", async () => {
     repo.findPublishedProductsWithPhotos.mockResolvedValue([product()])
-    const download = await createProductPhotosZip(undefined, new Date("2026-12-18T15:00:00Z"), pngFetcher)
+    const download = await createProductPhotosZip({ now: new Date("2026-12-18T15:00:00Z"), fetchPhoto: pngFetcher })
     expect(repo.findPublishedProductsWithPhotos).toHaveBeenCalledWith(undefined)
     expect(download?.fileName).toBe("fotos-one-star-2026-12-18.zip")
     await download!.stream.cancel()
@@ -295,18 +377,44 @@ describe("createProductPhotosZip", () => {
   it(`no arma más de ${MAX_ACTIVE_ZIPS} ZIP a la vez y libera el cupo al terminar o cancelar`, async () => {
     repo.findPublishedProductsWithPhotos.mockResolvedValue([product()])
     const open = []
-    for (let index = 0; index < MAX_ACTIVE_ZIPS; index++) open.push(await createProductPhotosZip(undefined, new Date(), pngFetcher))
+    for (let index = 0; index < MAX_ACTIVE_ZIPS; index++) open.push(await createProductPhotosZip({ fetchPhoto: pngFetcher }))
 
-    await expect(createProductPhotosZip(undefined, new Date(), pngFetcher)).rejects.toBeInstanceOf(PhotoZipBusyError)
+    await expect(createProductPhotosZip({ fetchPhoto: pngFetcher })).rejects.toBeInstanceOf(PhotoZipBusyError)
 
     await open[0]!.stream.cancel()
-    const again = await createProductPhotosZip(undefined, new Date(), pngFetcher)
+    const again = await createProductPhotosZip({ fetchPhoto: pngFetcher })
     expect(again).not.toBeNull()
 
     await readZip(open[1]!.stream)
     await readZip(again!.stream)
-    const last = await createProductPhotosZip(undefined, new Date(), pngFetcher)
+    const last = await createProductPhotosZip({ fetchPhoto: pngFetcher })
     await last!.stream.cancel()
+  })
+
+  it("libera el cupo si la persona se va, aunque nunca haya leído la descarga", async () => {
+    repo.findPublishedProductsWithPhotos.mockResolvedValue([product()])
+    const requests = Array.from({ length: MAX_ACTIVE_ZIPS }, () => new AbortController())
+    for (const request of requests) await createProductPhotosZip({ signal: request.signal, fetchPhoto: pngFetcher })
+    await expect(createProductPhotosZip({ fetchPhoto: pngFetcher })).rejects.toBeInstanceOf(PhotoZipBusyError)
+
+    for (const request of requests) request.abort()
+
+    const again = await createProductPhotosZip({ fetchPhoto: pngFetcher })
+    expect(again).not.toBeNull()
+    await again!.stream.cancel()
+  })
+
+  it("si la persona ya se fue cuando termina la consulta, no se queda con el cupo", async () => {
+    repo.findPublishedProductsWithPhotos.mockResolvedValue([product()])
+    const gone = new AbortController()
+    gone.abort()
+    for (let index = 0; index < MAX_ACTIVE_ZIPS + 1; index++) {
+      await createProductPhotosZip({ signal: gone.signal, fetchPhoto: pngFetcher })
+    }
+
+    const download = await createProductPhotosZip({ fetchPhoto: pngFetcher })
+    expect(download).not.toBeNull()
+    await download!.stream.cancel()
   })
 })
 
