@@ -1,14 +1,26 @@
 import type { NextRequest } from "next/server"
 import { requireAdmin } from "@/server/auth/require-admin"
-import { createProductPhotosZip } from "@/server/services/product-photo-download.service"
+import {
+  PhotoZipBusyError,
+  createProductPhotosZip,
+} from "@/server/services/product-photo-download.service"
+import { consumePublicRateLimit } from "@/server/services/public-rate-limit.service"
 import { productPhotoDownloadQuerySchema } from "@/server/validators/product-photo-download.validator"
 
 export const dynamic = "force-dynamic"
 
+/** Cada ZIP de todas las marcas son más de 1.000 fotos de Cloudinary: tope por persona y por hora. */
+const PHOTO_ZIP_RATE_LIMIT = { max: 20, windowMs: 60 * 60 * 1_000 }
+
+function tooManyRequests(message: string, retryAfterSeconds: number) {
+  return new Response(message, { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } })
+}
+
 /** Descarga en ZIP las fotos de los productos publicados (todas las marcas o `?marca=<id>`). */
 export async function GET(request: NextRequest) {
+  let session: Awaited<ReturnType<typeof requireAdmin>>
   try {
-    await requireAdmin("inventory")
+    session = await requireAdmin("inventory")
   } catch {
     return new Response("No autorizado", { status: 401 })
   }
@@ -20,7 +32,25 @@ export async function GET(request: NextRequest) {
     return new Response("Marca no válida", { status: 400 })
   }
 
-  const download = await createProductPhotosZip(parsed.data.marca)
+  // Si el limitador falla, no se bloquea al equipo: el tope de ZIP simultáneos sigue protegiendo.
+  const rateLimit = await consumePublicRateLimit("admin-photo-zip", request.headers, {
+    ...PHOTO_ZIP_RATE_LIMIT,
+    subject: session.user.id,
+  }).catch(() => ({ allowed: true as const, retryAfterSeconds: undefined }))
+  if (!rateLimit.allowed) {
+    return tooManyRequests(
+      "Llegaste al límite de descargas de fotos por hora. Intenta más tarde.",
+      rateLimit.retryAfterSeconds ?? 60
+    )
+  }
+
+  let download: Awaited<ReturnType<typeof createProductPhotosZip>>
+  try {
+    download = await createProductPhotosZip(parsed.data.marca)
+  } catch (error) {
+    if (error instanceof PhotoZipBusyError) return tooManyRequests(error.message, 60)
+    throw error
+  }
   if (!download) {
     return new Response("No hay fotos de productos publicados para descargar", { status: 404 })
   }

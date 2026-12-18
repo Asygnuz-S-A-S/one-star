@@ -1,8 +1,6 @@
 import "server-only"
 import { Zip, ZipPassThrough } from "fflate"
-import { canUseNextImageOptimization } from "@/lib/image-optimization"
-import { absoluteUrl } from "@/lib/seo/product-seo"
-import { getSiteUrl } from "@/lib/site-url"
+import { NEXT_IMAGE_REMOTE_PATTERNS } from "@/lib/image-optimization"
 import {
   findBrandsWithPublishedPhotos,
   findPublishedProductsWithPhotos,
@@ -21,6 +19,7 @@ export interface PhotoBrandOption {
   products: number
 }
 
+/** Una foto del ZIP: `path` es la ruta sin extensión (la pone el tipo de la respuesta). */
 export interface PhotoZipEntry {
   path: string
   url: string
@@ -32,16 +31,43 @@ export interface PhotoZipDownload {
   stream: ReadableStream<Uint8Array>
 }
 
+export interface DownloadedPhoto {
+  bytes: Uint8Array
+  contentType: string | null
+}
+
+export type PhotoFetcher = (url: string, signal: AbortSignal) => Promise<DownloadedPhoto>
+
+/** Se lanza cuando ya hay demasiados ZIP armándose a la vez en el servidor. */
+export class PhotoZipBusyError extends Error {
+  constructor() {
+    super("Ya hay otras descargas de fotos en curso. Intenta de nuevo en un momento.")
+    this.name = "PhotoZipBusyError"
+  }
+}
+
 type ProductWithPhotos = Awaited<ReturnType<typeof findPublishedProductsWithPhotos>>[number]
-type PhotoFetcher = (url: string) => Promise<Uint8Array>
 
 const MAX_NAME_LENGTH = 80
 const FETCH_TIMEOUT_MS = 30_000
-const MAX_PHOTO_BYTES = 25 * 1024 * 1024
+/** Las fotos reales pesan menos de 1 MB; el tope evita que una URL pesada llene la memoria. */
+export const MAX_PHOTO_BYTES = 15 * 1024 * 1024
 /** Fotos que se piden por adelantado mientras se escribe la actual en el ZIP. */
 const PREFETCH = 4
-const PHOTO_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "avif", "gif"])
+/** ZIP que se pueden estar armando a la vez en este proceso. */
+export const MAX_ACTIVE_ZIPS = 2
+const ALLOWED_PHOTO_HOSTS = new Set(NEXT_IMAGE_REMOTE_PATTERNS.map((pattern) => pattern.hostname))
+const EXTENSION_BY_TYPE: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/avif": "avif",
+  "image/gif": "gif",
+}
+const PHOTO_EXTENSIONS = new Set(Object.values(EXTENSION_BY_TYPE))
 export const FAILED_PHOTOS_FILE = "fotos-que-no-se-pudieron-descargar.txt"
+
+let activeZips = 0
 
 export async function listPhotoDownloadBrands(): Promise<PhotoBrandOption[]> {
   const brands = await findBrandsWithPublishedPhotos()
@@ -75,30 +101,48 @@ function fileNamePart(value: string): string {
     .replace(/^-+|-+$/g, "")
 }
 
-function photoExtension(url: string): string {
-  const extension = /\.([a-z0-9]+)$/i.exec(new URL(url).pathname)?.[1]?.toLowerCase()
-  return extension && PHOTO_EXTENSIONS.has(extension) ? extension : "jpg"
-}
-
 /**
- * Solo se descargan fotos propias (rutas del sitio) o de los hosts de imágenes permitidos.
- * Así el servidor nunca pide una URL arbitraria que alguien haya guardado como foto.
+ * Solo se descargan URLs absolutas `https` de los hosts de imágenes permitidos, sin puerto ni
+ * credenciales. Así el servidor nunca pide una dirección interna o arbitraria que alguien haya
+ * guardado como foto. Se valida al armar la lista y otra vez justo antes de cada descarga.
  */
-export function isDownloadablePhotoUrl(url: string): boolean {
-  return canUseNextImageOptimization(url)
+export function isDownloadablePhotoUrl(value: string): boolean {
+  if (/[\s\\]/.test(value)) return false
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      ALLOWED_PHOTO_HOSTS.has(url.hostname)
+    )
+  } catch {
+    return false
+  }
 }
 
-/** Lista de archivos del ZIP: `Marca/<referencia> - <nombre>/01.png`, en el orden de la tienda. */
-export function buildPhotoZipEntries(products: ProductWithPhotos[], siteUrl: string) {
+/** Extensión según el tipo que devolvió el servidor; si no lo dice, la de la URL; si no, jpg. */
+export function photoExtension(contentType: string | null, url: string): string {
+  const fromType = EXTENSION_BY_TYPE[contentType?.split(";")[0]?.trim().toLowerCase() ?? ""]
+  if (fromType) return fromType
+  const fromUrl = /\.([a-z0-9]+)$/i.exec(new URL(url).pathname)?.[1]?.toLowerCase()
+  if (fromUrl === "jpeg") return "jpg"
+  return fromUrl && PHOTO_EXTENSIONS.has(fromUrl) ? fromUrl : "jpg"
+}
+
+/** Lista de fotos del ZIP: `Marca/<referencia> - <nombre>/01`, en el orden de la tienda. */
+export function buildPhotoZipEntries(products: ProductWithPhotos[]) {
   const entries: PhotoZipEntry[] = []
   const skipped: string[] = []
+  // En minúsculas: macOS y Windows no distinguen «NIKE/» de «Nike/» al extraer.
   const usedFolders = new Set<string>()
 
   for (const product of products) {
     const baseFolder = `${safeZipName(product.brand?.name ?? "Sin marca")}/${safeZipName(`${product.slug} - ${product.name}`)}`
     let folder = baseFolder
-    for (let copy = 2; usedFolders.has(folder); copy++) folder = `${baseFolder} (${copy})`
-    usedFolders.add(folder)
+    for (let copy = 2; usedFolders.has(folder.toLowerCase()); copy++) folder = `${baseFolder} (${copy})`
+    usedFolders.add(folder.toLowerCase())
 
     let number = 0
     for (const image of product.images) {
@@ -106,23 +150,58 @@ export function buildPhotoZipEntries(products: ProductWithPhotos[], siteUrl: str
         skipped.push(`${folder}: ${image.url}`)
         continue
       }
-      const url = absoluteUrl(image.url, siteUrl)
       number += 1
-      entries.push({ path: `${folder}/${String(number).padStart(2, "0")}.${photoExtension(url)}`, url })
+      entries.push({ path: `${folder}/${String(number).padStart(2, "0")}`, url: image.url })
     }
   }
 
   return { entries, skipped }
 }
 
-async function fetchPhotoBytes(url: string): Promise<Uint8Array> {
-  // Sin seguir redirecciones: la URL ya se validó y una redirección podría llevar a otro host.
-  const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), redirect: "error" })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_PHOTO_BYTES) throw new Error("Foto demasiado grande")
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength > MAX_PHOTO_BYTES) throw new Error("Foto demasiado grande")
+/** Lee el cuerpo contando bytes y corta apenas pasa el tope, venga o no con Content-Length. */
+async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length"))
+  if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel()
+    throw new Error("Foto demasiado grande")
+  }
+  if (!response.body) return new Uint8Array(0)
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > limit) {
+      await reader.cancel()
+      throw new Error("Foto demasiado grande")
+    }
+    chunks.push(value)
+  }
+
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
   return bytes
+}
+
+export const fetchPhotoBytes: PhotoFetcher = async (url, signal) => {
+  if (!isDownloadablePhotoUrl(url)) throw new Error("URL de foto no permitida")
+  // Sin seguir redirecciones: la URL ya se validó y una redirección podría llevar a otro host.
+  const response = await fetch(url, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]),
+    redirect: "error",
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error(`HTTP ${response.status}`)
+  }
+  return { bytes: await readLimited(response, MAX_PHOTO_BYTES), contentType: response.headers.get("content-type") }
 }
 
 /**
@@ -130,7 +209,12 @@ async function fetchPhotoBytes(url: string): Promise<Uint8Array> {
  * a comprimir. Una foto que no se puede bajar no frena la descarga: queda anotada en un .txt
  * dentro del ZIP. El stream se lee a demanda, así que el servidor no acumula el ZIP en memoria.
  */
-async function* zipChunks(entries: PhotoZipEntry[], skipped: string[], fetchPhoto: PhotoFetcher) {
+async function* zipChunks(
+  entries: PhotoZipEntry[],
+  skipped: string[],
+  fetchPhoto: PhotoFetcher,
+  signal: AbortSignal
+) {
   const chunks: Uint8Array[] = []
   const state: { error: Error | null } = { error: null }
   const zip = new Zip((error, chunk) => {
@@ -138,8 +222,8 @@ async function* zipChunks(entries: PhotoZipEntry[], skipped: string[], fetchPhot
     else chunks.push(chunk)
   })
   const failed = [...skipped]
-  const load = (entry: PhotoZipEntry) => fetchPhoto(entry.url).catch(() => null)
-  const queue: (Promise<Uint8Array | null> | null)[] = entries.slice(0, PREFETCH).map(load)
+  const load = (entry: PhotoZipEntry) => fetchPhoto(entry.url, signal).catch(() => null)
+  const queue: (Promise<DownloadedPhoto | null> | null)[] = entries.slice(0, PREFETCH).map(load)
 
   function addFile(path: string, data: Uint8Array) {
     const file = new ZipPassThrough(path)
@@ -149,16 +233,18 @@ async function* zipChunks(entries: PhotoZipEntry[], skipped: string[], fetchPhot
   }
 
   for (let index = 0; index < entries.length; index++) {
-    const data = await queue[index]
+    const photo = await queue[index]
     queue[index] = null
+    if (signal.aborted) return
     const next = entries[index + PREFETCH]
     if (next) queue.push(load(next))
 
-    if (!data) {
-      failed.push(entries[index].path)
+    const entry = entries[index]
+    if (!photo) {
+      failed.push(entry.path)
       continue
     }
-    addFile(entries[index].path, data)
+    addFile(`${entry.path}.${photoExtension(photo.contentType, entry.url)}`, photo.bytes)
     while (chunks.length > 0) yield chunks.shift() as Uint8Array
   }
 
@@ -173,35 +259,65 @@ async function* zipChunks(entries: PhotoZipEntry[], skipped: string[], fetchPhot
 export function zipPhotosStream(
   entries: PhotoZipEntry[],
   skipped: string[] = [],
-  fetchPhoto: PhotoFetcher = fetchPhotoBytes
+  fetchPhoto: PhotoFetcher = fetchPhotoBytes,
+  onFinish: () => void = () => {}
 ): ReadableStream<Uint8Array> {
-  const iterator = zipChunks(entries, skipped, fetchPhoto)
+  const controller = new AbortController()
+  let finished = false
+  const finish = () => {
+    if (finished) return
+    finished = true
+    onFinish()
+  }
+  const iterator = zipChunks(entries, skipped, fetchPhoto, controller.signal)
+
   return new ReadableStream<Uint8Array>({
-    async pull(controller) {
+    async pull(stream) {
       try {
         const { value, done } = await iterator.next()
-        if (done) controller.close()
-        else controller.enqueue(value)
+        if (done) {
+          finish()
+          stream.close()
+        } else {
+          stream.enqueue(value)
+        }
       } catch (error) {
-        controller.error(error)
+        finish()
+        stream.error(error)
       }
     },
     async cancel() {
+      // Si la persona cierra la descarga, se cortan también las fotos que se estaban bajando.
+      controller.abort()
+      finish()
       await iterator.return(undefined)
     },
   })
 }
 
-/** ZIP con las fotos de todas las marcas o de una; `null` si no hay ninguna foto que descargar. */
-export async function createProductPhotosZip(brandId?: string, now = new Date()): Promise<PhotoZipDownload | null> {
+/**
+ * ZIP con las fotos de todas las marcas o de una; `null` si no hay ninguna foto que descargar.
+ * Lanza {@link PhotoZipBusyError} si ya se están armando {@link MAX_ACTIVE_ZIPS} ZIP a la vez.
+ */
+export async function createProductPhotosZip(
+  brandId?: string,
+  now = new Date(),
+  fetchPhoto: PhotoFetcher = fetchPhotoBytes
+): Promise<PhotoZipDownload | null> {
   const products = await findPublishedProductsWithPhotos(brandId)
-  const { entries, skipped } = buildPhotoZipEntries(products, getSiteUrl())
+  const { entries, skipped } = buildPhotoZipEntries(products)
   if (entries.length === 0) return null
+  if (activeZips >= MAX_ACTIVE_ZIPS) throw new PhotoZipBusyError()
 
+  activeZips += 1
   const brandPart = brandId ? `-${fileNamePart(products[0].brand?.name ?? "marca") || "marca"}` : ""
+  // Fecha de Colombia (en-CA da AAAA-MM-DD): después de las 7 p. m. la UTC ya es mañana.
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(now)
   return {
-    fileName: `fotos-one-star${brandPart}-${now.toISOString().slice(0, 10)}.zip`,
+    fileName: `fotos-one-star${brandPart}-${date}.zip`,
     photos: entries.length,
-    stream: zipPhotosStream(entries, skipped),
+    stream: zipPhotosStream(entries, skipped, fetchPhoto, () => {
+      activeZips -= 1
+    }),
   }
 }

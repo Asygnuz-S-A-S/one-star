@@ -1,3 +1,4 @@
+import "server-only"
 import { z } from "zod"
 
 /** Filtro de la descarga de fotos en ZIP: el id de una marca, o todas las marcas si no viene. */
