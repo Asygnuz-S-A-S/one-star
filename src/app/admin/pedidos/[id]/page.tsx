@@ -108,6 +108,24 @@ export default async function PedidoDetailPage({ params }: Props) {
         </span>
       </div>
 
+      {order.paymentReviewReason && (
+        <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+          <p className="font-semibold mb-1">Pago para revisar a mano.</p>
+          <p>
+            {order.paymentReviewReason === "late_approval"
+              ? "La pasarela cobró este pedido cuando ya estaba cancelado. Decide si se entrega o si se devuelve el dinero."
+              : "La pasarela cobró un monto distinto al total del pedido. Revisa el cobro antes de marcarlo como pagado."}
+            {order.paymentReference ? ` Referencia de la pasarela: ${order.paymentReference}.` : ""}
+          </p>
+        </div>
+      )}
+
+      {!isPaid && order.paymentStatusReason && (
+        <p className="mb-4 text-sm text-[#4A4A4A]">
+          Motivo que dio la pasarela: <span className="font-semibold">{order.paymentStatusReason}</span>
+        </p>
+      )}
+
       {!isPaid && paymentHelp && (
         <div className="mb-6 rounded-xl border border-yellow-200 bg-yellow-50 px-4 py-3 text-sm text-yellow-900">
           <p className="font-semibold mb-1">Este pedido no es una venta confirmada.</p>

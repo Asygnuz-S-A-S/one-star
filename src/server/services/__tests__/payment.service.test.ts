@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   sendOrderConfirmation: vi.fn(),
   updateOrderPaymentReference: vi.fn(),
   updateOrderPaymentMethod: vi.fn(),
+  updateOrderPaymentStatusReason: vi.fn(),
+  claimOrderPaymentReview: vi.fn(),
+  sendPaymentReviewAdminEmail: vi.fn(),
   releaseOrderStockReservation: vi.fn(),
   findOrdersByPaymentReference: vi.fn(),
   sendMetaPurchaseForOrder: vi.fn(),
@@ -29,6 +32,8 @@ vi.mock("@/server/services/order.service", () => ({
 vi.mock("@/server/repositories/order.repository", () => ({
   updateOrderPaymentReference: mocks.updateOrderPaymentReference,
   updateOrderPaymentMethod: mocks.updateOrderPaymentMethod,
+  updateOrderPaymentStatusReason: mocks.updateOrderPaymentStatusReason,
+  claimOrderPaymentReview: mocks.claimOrderPaymentReview,
   releaseOrderStockReservation: mocks.releaseOrderStockReservation,
   findOrdersByPaymentReference: mocks.findOrdersByPaymentReference,
 }))
@@ -44,6 +49,7 @@ vi.mock("@/server/services/guest-order.service", () => ({
 vi.mock("@/server/services/email.service", () => ({
   sendGuestAccountInvitationEmail: mocks.sendGuestAccountInvitationEmail,
   sendPaymentRejectedEmail: mocks.sendPaymentRejectedEmail,
+  sendPaymentReviewAdminEmail: mocks.sendPaymentReviewAdminEmail,
 }))
 vi.mock("@/server/services/epayco.service", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/server/services/epayco.service")>()
@@ -810,5 +816,130 @@ describe("pasarela con la que se pagó", () => {
     await confirmMercadoPagoOrder("ORD01ABC", "order-1")
 
     expect(mocks.updateOrderPaymentMethod).toHaveBeenCalledWith("order-1", "mercadopago")
+  })
+})
+
+describe("medición de pagos rechazados y pagos para revisar", () => {
+  const cancelledOrder = { ...pendingOrder, status: "CANCELLED", paymentStatus: "REJECTED", paymentMethod: "addi" }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv("NEXT_PUBLIC_EPAYCO_TEST", "false")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.updateOrderPaymentReference.mockResolvedValue({})
+    mocks.updateOrderPaymentStatusReason.mockResolvedValue({})
+    mocks.closeOrderWithoutPayment.mockResolvedValue(true)
+    mocks.claimOrderPaymentReview.mockResolvedValue(true)
+    mocks.sendPaymentReviewAdminEmail.mockResolvedValue({ success: true })
+    mocks.findOrdersByPaymentReference.mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("un rechazo guarda el motivo que dio la pasarela antes de cerrar el pedido", async () => {
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    await applyPaymentNotification({ ...accepted, codResponse: "2", reason: "  Fondos   Insuficientes " })
+
+    expect(mocks.updateOrderPaymentStatusReason).toHaveBeenCalledWith("order-1", "Fondos Insuficientes")
+    expect(mocks.closeOrderWithoutPayment).toHaveBeenCalledWith("order-1", "REJECTED")
+  })
+
+  it("un intento abandonado también guarda su motivo", async () => {
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    await applyPaymentNotification({ ...accepted, codResponse: "10", reason: "ABANDONED", paymentMethod: "addi" })
+
+    expect(mocks.updateOrderPaymentStatusReason).toHaveBeenCalledWith("order-1", "ABANDONED")
+    expect(mocks.closeOrderWithoutPayment).not.toHaveBeenCalled()
+  })
+
+  it("sin motivo no escribe nada extra", async () => {
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    await applyPaymentNotification({ ...accepted, codResponse: "2" })
+
+    expect(mocks.updateOrderPaymentStatusReason).not.toHaveBeenCalled()
+  })
+
+  it("si guardar el motivo falla, el rechazo se aplica igual", async () => {
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+    mocks.updateOrderPaymentStatusReason.mockRejectedValue(new Error("db caída"))
+
+    const result = await applyPaymentNotification({ ...accepted, codResponse: "4", reason: "Error de la red" })
+
+    expect(result.outcome).toBe("rejected")
+    expect(mocks.closeOrderWithoutPayment).toHaveBeenCalledWith("order-1", "FAILED")
+  })
+
+  it("ePayco confirma un rechazo por referencia: guarda el motivo de ePayco", async () => {
+    mocks.fetchEpaycoTransaction.mockResolvedValue({
+      refPayco: "ref-1",
+      transactionId: "tx-1",
+      invoice: "order-1",
+      amount: "150000",
+      currencyCode: "COP",
+      codResponse: "2",
+      transactionState: "Rechazada",
+      testRequest: "",
+      responseReason: "Transacción rechazada por el banco",
+    })
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    await confirmPaymentByReference("ref-1")
+
+    expect(mocks.updateOrderPaymentStatusReason).toHaveBeenCalledWith("order-1", "Transacción rechazada por el banco")
+  })
+
+  it("cobro sobre un pedido ya cancelado: lo marca para revisión y avisa al admin", async () => {
+    mocks.getOrderById.mockResolvedValue(cancelledOrder)
+
+    const result = await applyPaymentNotification({ ...accepted, paymentMethod: "epayco" })
+
+    expect(result.outcome).toBe("late_approval")
+    expect(mocks.claimOrderPaymentReview).toHaveBeenCalledWith("order-1", "late_approval", null)
+    expect(mocks.sendPaymentReviewAdminEmail).toHaveBeenCalledWith({
+      orderId: "order-1",
+      reviewReason: "late_approval",
+      paymentMethod: "epayco",
+      paymentReference: "ref-1",
+      orderTotal: 150000,
+      paidAmount: 150000,
+    })
+    expect(mocks.changeOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it("si la pasarela repite el cobro tardío, el aviso no se repite", async () => {
+    mocks.getOrderById.mockResolvedValue(cancelledOrder)
+    mocks.claimOrderPaymentReview.mockResolvedValue(false)
+
+    const result = await applyPaymentNotification(accepted)
+
+    expect(result.outcome).toBe("late_approval")
+    expect(mocks.sendPaymentReviewAdminEmail).not.toHaveBeenCalled()
+  })
+
+  it("monto distinto: lo marca para revisión y avisa con lo cobrado", async () => {
+    mocks.getOrderById.mockResolvedValue(pendingOrder)
+
+    const result = await applyPaymentNotification({ ...accepted, amount: "1000.00" })
+
+    expect(result.outcome).toBe("amount_mismatch")
+    expect(mocks.claimOrderPaymentReview).toHaveBeenCalledWith("order-1", "amount_mismatch", null)
+    expect(mocks.sendPaymentReviewAdminEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ reviewReason: "amount_mismatch", orderTotal: 150000, paidAmount: 1000 }),
+    )
+  })
+
+  it("si el aviso falla, la respuesta a la pasarela no cambia", async () => {
+    mocks.getOrderById.mockResolvedValue(cancelledOrder)
+    mocks.sendPaymentReviewAdminEmail.mockRejectedValue(new Error("Resend caído"))
+
+    const result = await applyPaymentNotification(accepted)
+
+    expect(result.outcome).toBe("late_approval")
   })
 })

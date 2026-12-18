@@ -253,6 +253,9 @@ describe("estados", () => {
 
   it("no aprobado usa el total; sin referencia válida devuelve null", () => {
     expect(mercadoPagoOrderToNotification({ ...base, status: "failed" })).toMatchObject({ amount: "409000.00", codResponse: "2" })
+    expect(
+      mercadoPagoOrderToNotification({ ...base, status: "failed", statusDetail: "cc_rejected_insufficient_amount" }),
+    ).toMatchObject({ reason: "cc_rejected_insufficient_amount" })
     expect(mercadoPagoOrderToNotification({ ...base, externalReference: "" })).toBeNull()
   })
 

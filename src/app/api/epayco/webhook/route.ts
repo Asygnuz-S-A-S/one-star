@@ -124,6 +124,7 @@ async function handleNotification(
     amount: payload.x_amount,
     codResponse: payload.x_cod_response,
     testRequest: payload.x_test_request,
+    reason: payload.x_response_reason_text || undefined,
   })
 
   if (result.outcome === "order_not_found") {

@@ -47,6 +47,7 @@ describe("POST /api/addi/callback", () => {
       amount: "265000.00",
       codResponse: "1",
       paymentMethod: "addi",
+      reason: "APPROVED",
     })
   })
 
@@ -54,7 +55,9 @@ describe("POST /api/addi/callback", () => {
     mocks.applyPaymentNotification.mockResolvedValue({ outcome: "rejected", order: null })
     const response = await POST(request({ ...payload, status: "REJECTED", approvedAmount: "0" }))
     expect(response.status).toBe(200)
-    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(expect.objectContaining({ codResponse: "2" }))
+    expect(mocks.applyPaymentNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ codResponse: "2", reason: "REJECTED" }),
+    )
   })
 
   it("abandonado: no cierra el pedido como rechazado (código de intento vencido)", async () => {

@@ -9,16 +9,22 @@ import {
   type OrderDTO,
 } from "./order.service"
 import {
+  claimOrderPaymentReview,
   findOrdersByPaymentReference,
   releaseOrderStockReservation,
   updateOrderPaymentMethod,
   updateOrderPaymentReference,
+  updateOrderPaymentStatusReason,
 } from "../repositories/order.repository"
 import { sendMetaPurchaseForOrder } from "./meta-conversions.service"
 import { issueAndSendGiftCardsForOrder } from "./gift-card.service"
 import { getUserByEmail } from "./user.service"
 import { createGuestAccountInviteToken } from "./guest-order.service"
-import { sendGuestAccountInvitationEmail, sendPaymentRejectedEmail } from "./email.service"
+import {
+  sendGuestAccountInvitationEmail,
+  sendPaymentRejectedEmail,
+  sendPaymentReviewAdminEmail,
+} from "./email.service"
 
 /** Tolerancia para comparar montos (centavos por redondeo de la pasarela) */
 const AMOUNT_TOLERANCE = 0.01
@@ -38,6 +44,60 @@ export interface PaymentNotification {
    * se devolvió y pagó con ePayco).
    */
   paymentMethod?: PaymentProvider
+  /**
+   * Motivo que da la pasarela, tal cual (ePayco: «Fondos Insuficientes»; Mercado
+   * Pago: `cc_rejected_insufficient_amount`; Addi: su estado). Se guarda en el
+   * pedido para medir por qué se rechazan los pagos.
+   */
+  reason?: string
+}
+
+/** Largo máximo del motivo guardado: es texto de la pasarela, no del cliente. */
+const MAX_REASON_LENGTH = 200
+
+function reasonOf(notification: PaymentNotification): string | null {
+  const reason = notification.reason?.replace(/\s+/g, " ").trim()
+  return reason ? reason.slice(0, MAX_REASON_LENGTH) : null
+}
+
+async function recordPaymentStatusReason(orderId: string, notification: PaymentNotification): Promise<void> {
+  const reason = reasonOf(notification)
+  if (!reason) return
+  try {
+    await updateOrderPaymentStatusReason(orderId, reason)
+  } catch (error) {
+    // Medir no puede tumbar la notificación: el estado del pedido es lo que importa.
+    console.error(`[payment] No se pudo guardar el motivo del pago del pedido ${orderId}:`, error)
+  }
+}
+
+export type PaymentReviewReason = "late_approval" | "amount_mismatch"
+
+/**
+ * Marca el pedido para revisión y avisa al admin por correo una sola vez, aunque
+ * la pasarela repita la notificación. Nunca lanza: el aviso no puede cambiar lo
+ * que se le responde a la pasarela.
+ */
+async function flagOrderForPaymentReview(
+  order: OrderDTO,
+  reviewReason: PaymentReviewReason,
+  notification: PaymentNotification,
+): Promise<void> {
+  try {
+    const claimed = await claimOrderPaymentReview(order.id, reviewReason, reasonOf(notification))
+    if (!claimed) return
+    const paidAmount = Number.parseFloat(notification.amount)
+    await sendPaymentReviewAdminEmail({
+      orderId: order.id,
+      reviewReason,
+      paymentMethod: notification.paymentMethod ?? order.paymentMethod ?? null,
+      paymentReference: notification.refPayco || null,
+      orderTotal: order.total,
+      paidAmount: Number.isFinite(paidAmount) ? paidAmount : null,
+    })
+  } catch (error) {
+    console.error(`[payment] No se pudo avisar la revisión de pago del pedido ${order.id}:`, error)
+  }
 }
 
 export type PaymentProvider = "epayco" | "addi" | "mercadopago"
@@ -144,6 +204,7 @@ export async function applyPaymentNotification(
         console.error(
           `[payment] Pago aprobado (ref=${notification.refPayco}) para pedido ${order.id} ya CANCELLED — requiere revisión manual`
         )
+        await flagOrderForPaymentReview(order, "late_approval", notification)
         return { outcome: "late_approval", order }
       }
       const paidAmount = Number.parseFloat(notification.amount)
@@ -152,6 +213,7 @@ export async function applyPaymentNotification(
           `[payment] Monto no coincide para pedido ${order.id}: pagado=${notification.amount}, esperado=${order.total}`
         )
         // El pedido queda PENDING para revisión manual.
+        await flagOrderForPaymentReview(order, "amount_mismatch", notification)
         return { outcome: "amount_mismatch", order }
       }
       if (notification.paymentMethod && order.paymentMethod !== notification.paymentMethod) {
@@ -174,6 +236,7 @@ export async function applyPaymentNotification(
         return { outcome: "already_cancelled", order }
       }
       const reason = notification.codResponse === EpaycoStatus.REJECTED ? "REJECTED" : "FAILED"
+      await recordPaymentStatusReason(order.id, notification)
       await closeOrderWithoutPayment(order.id, reason)
       if (order.customerEmail) {
         sendPaymentRejectedEmail({
@@ -191,6 +254,7 @@ export async function applyPaymentNotification(
     case EpaycoStatus.CANCELLED:
       // Ese intento murió, pero el pedido sigue abierto: si se cerrara, un
       // reintento del cliente quedaría cobrado y en revisión manual.
+      await recordPaymentStatusReason(order.id, notification)
       await releaseOrderStockReservation(order.id)
       return { outcome: "pending", order }
     default:
@@ -324,6 +388,7 @@ export async function applyWebhookPaymentNotification(
     codResponse: transaction.codResponse,
     testRequest: transaction.testRequest,
     paymentMethod: "epayco",
+    reason: transaction.responseReason || notification.reason,
   })
   return { ...result, verification: "verified" }
 }
@@ -385,6 +450,7 @@ export async function confirmPaymentByReference(
     codResponse: transaction.codResponse,
     testRequest: transaction.testRequest,
     paymentMethod: "epayco",
+    reason: transaction.responseReason || undefined,
   })
 
   return {

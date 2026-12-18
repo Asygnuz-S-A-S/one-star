@@ -20,6 +20,7 @@ export const EMAIL_KEYS = [
   "club_welcome",
   "pqrs_confirmation",
   "pqrs_admin",
+  "payment_review_admin",
   "admin_password_reset",
 ] as const
 
@@ -213,6 +214,27 @@ export const EMAIL_CATALOG: readonly EmailCatalogEntry[] = [
     placeholders: ["{nombre}", "{radicado}"],
     sample: (copy) =>
       t.pqrsAdminNotificationEmail({ ...PQRS, document: "CC 1234567890", email: "cliente@ejemplo.com", copy }),
+  },
+  {
+    key: "payment_review_admin",
+    label: "Aviso interno de pago para revisar",
+    trigger:
+      "Cuando una pasarela cobra un pedido que ya estaba cancelado o cobra un monto distinto al total. Va al correo de contacto de Configuración, una sola vez por pedido.",
+    audience: "interno",
+    toggleable: false,
+    textEditable: true,
+    placeholders: ["{pedido}"],
+    sample: (copy) =>
+      t.paymentReviewAdminEmail({
+        orderId: ORDER_ID,
+        reviewReason: "late_approval",
+        paymentMethod: "epayco",
+        paymentReference: "123456789",
+        orderTotal: 919900,
+        paidAmount: 919900,
+        orderUrl: `${BASE}/admin/pedidos/${ORDER_ID}`,
+        copy,
+      }),
   },
   {
     key: "admin_password_reset",

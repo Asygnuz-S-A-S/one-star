@@ -20,6 +20,8 @@ import {
   Vacio,
 } from "@/components/admin/analytics/AnalyticsUi"
 import { PanelesEmbudo } from "@/components/admin/analytics/FunnelPanels"
+import { PanelPagos } from "@/components/admin/analytics/PaymentPanel"
+import { getPaymentOutcomeReport } from "@/server/services/payment-report.service"
 
 export const metadata: Metadata = {
   title: "Analítica | Admin One Star",
@@ -199,7 +201,10 @@ export default async function AdminAnaliticaPage({ searchParams }: PageProps) {
   await requireAdmin()
   const { dias } = await searchParams
   const ventana = parseAnalyticsWindow(dias)
-  const datos = await getAnalyticsDashboard(ventana)
+  const [datos, pagos] = await Promise.all([
+    getAnalyticsDashboard(ventana),
+    getPaymentOutcomeReport(ventana),
+  ])
   const { summary, funnel } = datos
 
   return (
@@ -241,6 +246,13 @@ export default async function AdminAnaliticaPage({ searchParams }: PageProps) {
       </div>
 
       <PanelesEmbudo reporte={funnel} />
+
+      <Panel
+        titulo="Pagos por pasarela"
+        descripcion="Pedidos creados en la ventana según lo que respondió cada pasarela. La tasa de rechazo cuenta rechazados y fallidos sobre el total. Los motivos se guardan desde esta versión."
+      >
+        <PanelPagos reporte={pagos} />
+      </Panel>
 
       <Panel
         titulo="Inversión y ROAS por campaña (Meta)"

@@ -47,6 +47,7 @@ export async function POST(request: Request) {
       amount: parsed.data.approvedAmount,
       codResponse: addiStatusToPaymentCode(parsed.data.status),
       paymentMethod: "addi",
+      reason: parsed.data.status,
     })
     if (result.outcome === "order_not_found") {
       return NextResponse.json({ error: "Order not found" }, { status: 404 })

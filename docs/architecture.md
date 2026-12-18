@@ -423,6 +423,26 @@ ventana: 1 vieron producto · 2 agregaron al carrito · 3 fueron a pagar
   errores de pago por motivo (siempre los últimos 7 días) y el estado con que se
   vuelve de la pasarela.
 
+##### Pagos por pasarela en `/admin/analitica`
+`payment-report.service.ts`. Pedidos creados en la ventana agrupados por
+`paymentMethod` y `paymentStatus`: pagados, rechazados (`REJECTED` + `FAILED`),
+vencidos y pendientes, con la tasa de rechazo de cada pasarela. Debajo, los
+motivos de rechazo más frecuentes y los cobros marcados para revisar a mano.
+
+- **Motivo del rechazo (`Order.paymentStatusReason`):** lo guarda
+  `applyPaymentNotification` antes de cerrar el pedido o liberar la reserva.
+  ePayco manda `x_response_reason_text`, Mercado Pago `status_detail` y Addi su
+  estado (`REJECTED`, `DECLINED`, `ABANDONED`…). Máximo 200 caracteres. Los
+  pedidos anteriores a la migración `20261218000000_motivo_pagos_rechazados`
+  salen como «Sin motivo registrado».
+- **Cobros para revisar (`Order.paymentReviewReason` / `paymentReviewAt`):**
+  `late_approval` (la pasarela aprobó un pedido ya cancelado) y
+  `amount_mismatch` (cobró un monto distinto al total). El primer aviso marca el
+  pedido con un `updateMany` condicional (`paymentReviewAt IS NULL`) y solo ese
+  envía el correo interno `payment_review_admin` al correo de contacto de la
+  empresa; los reintentos de la pasarela no repiten el correo. El detalle del
+  pedido muestra el aviso en rojo y el motivo de la pasarela.
+
 ##### Carritos abandonados — `/admin/analitica/carritos-abandonados`
 Solo Super Admin (`requireAdmin()` sin área, y el proxy la bloquea a los
 operadores). `checkout-recovery.service.ts` lista los pedidos sin pago

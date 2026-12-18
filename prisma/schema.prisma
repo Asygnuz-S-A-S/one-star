@@ -352,6 +352,14 @@ model Order {
   paymentReference        String? // Referencia de la pasarela (ej. ref_payco de ePayco)
   paymentStatus           PaymentStatus    @default(PENDING)
   paidAt                  DateTime? // Momento en que se confirmó el pago
+  /// Motivo que dio la pasarela en su última respuesta sin pago (p. ej. «Fondos insuficientes»,
+  /// `cc_rejected_insufficient_amount`, `REJECTED`). Sirve para medir por qué se rechazan los pagos.
+  paymentStatusReason     String?
+  /// Pago que requiere revisión a mano: `late_approval` (cobrado sobre un pedido ya cancelado) o
+  /// `amount_mismatch` (el monto cobrado no coincide con el total). null = nada que revisar.
+  paymentReviewReason     String?
+  /// Cuándo se marcó para revisión. El aviso al admin sale una sola vez (UPDATE condicional).
+  paymentReviewAt         DateTime?
   /// true mientras el pedido tiene descontadas sus unidades sin pago confirmado (reserva del checkout).
   stockReserved           Boolean          @default(false)
   /// Hasta cuándo se guardan esas unidades si nadie empieza a pagar; luego vuelven a la venta.
@@ -412,6 +420,7 @@ model Order {
   @@index([stockReserved, stockReservedUntil])
   @@index([attributionUtmId])
   @@index([webVisitorId])
+  @@index([createdAt, paymentMethod])
 }
 
 // unitPrice se congela al momento de la compra (no varía si el producto cambia de precio)
