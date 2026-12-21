@@ -14,6 +14,7 @@ import { checkoutSchema } from "@/server/validators/checkout.validator"
 import { checkoutPreloadSchema } from "@/server/validators/assistant.validator"
 import { resolvePublishedVariantForCheckout, type PreloadCheckoutVariantResult } from "@/server/services/assistant.service"
 import { getPickupStores } from "@/server/services/store.service"
+import { ShippingMethodUnavailableError } from "@/server/services/shipping-methods.service"
 import { buildPurchaseAttribution } from "@/server/services/attribution.service"
 import { VISITOR_COOKIE } from "@/server/services/web-analytics.service"
 import { consumePublicRateLimit } from "@/server/services/public-rate-limit.service"
@@ -256,6 +257,7 @@ export async function createOrder(data: CheckoutData): Promise<CreateOrderResult
       console.error("[createOrder]", message)
     }
     const isCustomerFacing =
+      error instanceof ShippingMethodUnavailableError ||
       message.startsWith("Stock") ||
       message.includes("ya no está disponible") ||
       message.includes("se agotó") ||

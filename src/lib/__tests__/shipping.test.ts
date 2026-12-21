@@ -5,6 +5,7 @@ import {
   STANDARD_SHIPPING_COST,
   STANDARD_SHIPPING_THRESHOLD,
   getShippingCost,
+  resolveShippingMethod,
 } from "@/lib/shipping"
 
 describe("getShippingCost", () => {
@@ -27,5 +28,26 @@ describe("getShippingCost", () => {
   it("un pedido solo digital nunca paga envío, sea cual sea el método", () => {
     expect(getShippingCost("standard", 50_000, { digitalOnly: true })).toBe(0)
     expect(getShippingCost("express", 50_000, { digitalOnly: true })).toBe(0)
+  })
+})
+
+describe("resolveShippingMethod", () => {
+  const expressOff = { standard: true, express: false }
+
+  it("deja el método elegido si está encendido", () => {
+    expect(resolveShippingMethod("standard", expressOff)).toBe("standard")
+    expect(resolveShippingMethod("express", { standard: true, express: true })).toBe("express")
+  })
+
+  it("si el express está apagado (por ejemplo en un borrador guardado) pasa al estándar", () => {
+    expect(resolveShippingMethod("express", expressOff)).toBe("standard")
+  })
+
+  it("si el estándar está apagado pasa al express", () => {
+    expect(resolveShippingMethod("standard", { standard: false, express: true })).toBe("express")
+  })
+
+  it("recoger en tienda no depende de los interruptores", () => {
+    expect(resolveShippingMethod("pickup", { standard: false, express: false })).toBe("pickup")
   })
 })

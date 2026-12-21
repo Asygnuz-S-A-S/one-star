@@ -12,7 +12,8 @@ import {
 import { normalizeCatalogSource, type CatalogSource } from "@/lib/catalog-source"
 import { DEFAULT_GIFT_CARD_LIMITS, type GiftCardLimits } from "@/lib/gift-card"
 import { LEGAL_COMPANY, type LegalCompanyInfo } from "@/lib/legal"
-import { DEFAULT_SHIPPING_RATES, type ShippingRates } from "@/lib/shipping"
+import { DEFAULT_SHIPPING_RATES, type ShippingMethodSwitches, type ShippingRates } from "@/lib/shipping"
+import { getShippingMethodSwitchesOrDefault } from "@/server/services/shipping-methods.service"
 import {
   DEFAULT_CHAT_WELCOME,
   DEFAULT_CLUB_HEADLINE,
@@ -288,6 +289,8 @@ export async function setLegalDocument(kind: keyof typeof DOCUMENT_FIELDS, url: 
 
 export interface PublicStorefrontConfig {
   shipping: ShippingRates
+  /** Envíos a domicilio encendidos (Admin → Configuración → Envíos). */
+  shippingMethods: ShippingMethodSwitches
   chatEnabled: boolean
   chatWelcome: string
   giftCardValidityMonths: number
@@ -305,7 +308,10 @@ export interface PublicStorefrontConfig {
 }
 
 export async function getPublicStorefrontConfig(): Promise<PublicStorefrontConfig> {
-  const settings = await findStoreSettingsReadOnly()
+  const [settings, shippingMethods] = await Promise.all([
+    findStoreSettingsReadOnly(),
+    getShippingMethodSwitchesOrDefault(),
+  ])
   const dto = settings
     ? toDTO(settings)
     : toDTO({
@@ -319,6 +325,7 @@ export async function getPublicStorefrontConfig(): Promise<PublicStorefrontConfi
       })
   return {
     shipping: toShippingRates(dto),
+    shippingMethods,
     chatEnabled: dto.chatEnabled,
     chatWelcome: dto.chatWelcome,
     giftCardValidityMonths: dto.giftCardValidityMonths,

@@ -65,6 +65,8 @@ const rawSettings = {
   paymentEpaycoEnabled: true,
   paymentMercadoPagoEnabled: true,
   paymentAddiEnabled: true,
+  shippingStandardEnabled: true,
+  shippingExpressEnabled: true,
   giftCardMinAmount: 20_000,
   giftCardMaxAmount: 2_000_000,
   giftCardValidityMonths: 12,

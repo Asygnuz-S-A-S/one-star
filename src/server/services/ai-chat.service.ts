@@ -6,6 +6,7 @@ import { getProducts } from "./product.service"
 import { findVariantForCartDisplay } from "@/server/repositories/variant.repository"
 import { buildStoreKnowledge, STORE_CONTACT_FALLBACK, STORE_KNOWLEDGE } from "@/lib/store-knowledge"
 import { getCheckoutPaymentOptions } from "@/server/services/payment-gateways.service"
+import { getShippingMethodSwitchesOrDefault } from "@/server/services/shipping-methods.service"
 import {
   getDeliveryWindow,
   getLegalCompany,
@@ -190,8 +191,9 @@ export async function sendChatMessage(history: ChatMessage[], message: string): 
     getLegalCompany(),
     getPublicStoreInfo(),
     getCheckoutPaymentOptions().catch(() => undefined),
+    getShippingMethodSwitchesOrDefault(),
   ])
-    .then(([rates, delivery, company, info, payments]) =>
+    .then(([rates, delivery, company, info, payments, shippingMethods]) =>
       buildStoreKnowledge(
         rates,
         delivery,
@@ -200,7 +202,8 @@ export async function sendChatMessage(history: ChatMessage[], message: string): 
           // Solo el WhatsApp de la tienda (el del agente); nunca el de un local.
           whatsapp: info.whatsapp?.trim() || null,
         },
-        payments
+        payments,
+        shippingMethods
       )
     )
     .catch(() => STORE_KNOWLEDGE)

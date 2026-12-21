@@ -2,10 +2,16 @@
 
 import { createContext, useContext, type ReactNode } from "react"
 import { DEFAULT_GIFT_CARD_LIMITS } from "@/lib/gift-card"
-import { DEFAULT_SHIPPING_RATES, type ShippingRates } from "@/lib/shipping"
+import {
+  DEFAULT_SHIPPING_METHOD_SWITCHES,
+  DEFAULT_SHIPPING_RATES,
+  type ShippingMethodSwitches,
+  type ShippingRates,
+} from "@/lib/shipping"
 
 interface StorefrontRates {
   shipping: ShippingRates
+  shippingMethods: ShippingMethodSwitches
   giftCardValidityMonths: number
   deliveryMinDays: number
   deliveryMaxDays: number
@@ -17,6 +23,7 @@ interface StorefrontRates {
 
 const ShippingRatesContext = createContext<StorefrontRates>({
   shipping: DEFAULT_SHIPPING_RATES,
+  shippingMethods: DEFAULT_SHIPPING_METHOD_SWITCHES,
   giftCardValidityMonths: DEFAULT_GIFT_CARD_LIMITS.validityMonths,
   deliveryMinDays: 3,
   deliveryMaxDays: 5,
@@ -28,6 +35,7 @@ const ShippingRatesContext = createContext<StorefrontRates>({
 
 export function ShippingRatesProvider({
   rates,
+  shippingMethods = DEFAULT_SHIPPING_METHOD_SWITCHES,
   giftCardValidityMonths = DEFAULT_GIFT_CARD_LIMITS.validityMonths,
   deliveryMinDays = 3,
   deliveryMaxDays = 5,
@@ -38,6 +46,7 @@ export function ShippingRatesProvider({
   children,
 }: {
   rates: ShippingRates
+  shippingMethods?: ShippingMethodSwitches
   giftCardValidityMonths?: number
   deliveryMinDays?: number
   deliveryMaxDays?: number
@@ -48,7 +57,7 @@ export function ShippingRatesProvider({
   children: ReactNode
 }) {
   return (
-    <ShippingRatesContext.Provider value={{ shipping: rates, giftCardValidityMonths, deliveryMinDays, deliveryMaxDays, expressDeliveryMinDays, expressDeliveryMaxDays, pickupReadyMinDays, pickupReadyMaxDays }}>
+    <ShippingRatesContext.Provider value={{ shipping: rates, shippingMethods, giftCardValidityMonths, deliveryMinDays, deliveryMaxDays, expressDeliveryMinDays, expressDeliveryMaxDays, pickupReadyMinDays, pickupReadyMaxDays }}>
       {children}
     </ShippingRatesContext.Provider>
   )
@@ -56,6 +65,11 @@ export function ShippingRatesProvider({
 
 export function useShippingRates(): ShippingRates {
   return useContext(ShippingRatesContext).shipping
+}
+
+/** Envíos a domicilio encendidos en Admin → Configuración → Envíos. */
+export function useShippingMethods(): ShippingMethodSwitches {
+  return useContext(ShippingRatesContext).shippingMethods
 }
 
 export function useGiftCardValidityMonths(): number {
