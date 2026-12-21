@@ -28,6 +28,10 @@ export default function ShippingMethodsForm({ methods }: { methods: ShippingMeth
         Enciende o apaga cada envío a domicilio del checkout. Los pedidos ya hechos no cambian.
         Siempre debe quedar al menos uno encendido. Recoger en tienda se maneja en Tiendas.
       </p>
+      <p className="text-xs text-[#4A4A4A] mb-4">
+        Si apagas el estándar, la tienda deja de anunciar envío gratis. Revisa también los textos que escribiste
+        a mano en la barra de anuncios, las preguntas frecuentes y los beneficios.
+      </p>
       <div className="space-y-3">
         {methods.map((method) => (
           <label

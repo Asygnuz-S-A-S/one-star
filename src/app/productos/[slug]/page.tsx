@@ -9,14 +9,6 @@ import type { Metadata } from "next"
 import { getProductBySlug } from "@/server/services/product.service"
 import { getHomeDeliveryPromise, getPublicStoreInfo, type HomeDeliveryPromise } from "@/server/services/store-settings.service"
 import { DEFAULT_SHIPPING_METHOD_SWITCHES, DEFAULT_SHIPPING_RATES } from "@/lib/shipping"
-
-const FALLBACK_HOME_DELIVERY: HomeDeliveryPromise = {
-  rates: DEFAULT_SHIPPING_RATES,
-  shippingMethods: DEFAULT_SHIPPING_METHOD_SWITCHES,
-  method: "standard",
-  freeThreshold: DEFAULT_SHIPPING_RATES.freeThreshold,
-  delivery: { min: 3, max: 5 },
-}
 import { getPublicSiteContent, getStorefrontSettings } from "@/server/services/site-content.service"
 import { getBrandDetailById } from "@/server/services/brand.service"
 import { getProductReviews, getProductReviewStats } from "@/server/services/review.service"
@@ -34,6 +26,14 @@ import { resolveProductContent } from "@/lib/product-content-resolver"
 import { buildWhatsappUrl } from "@/lib/whatsapp"
 import { getSiteUrl } from "@/lib/site-url"
 import Reveal from "@/components/ui/Reveal"
+
+const FALLBACK_HOME_DELIVERY: HomeDeliveryPromise = {
+  rates: DEFAULT_SHIPPING_RATES,
+  shippingMethods: DEFAULT_SHIPPING_METHOD_SWITCHES,
+  method: "standard",
+  freeThreshold: DEFAULT_SHIPPING_RATES.freeThreshold,
+  delivery: { min: 3, max: 5 },
+}
 
 interface PageProps {
   params: Promise<{ slug: string }>

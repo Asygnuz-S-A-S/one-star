@@ -66,7 +66,9 @@ export default function CarritoPage() {
 
   // Se cotiza el envío que de verdad se ofrece: el estándar, o el express si el estándar está apagado.
   const homeDelivery = useHomeDelivery()
-  const shipping = getShippingCost(homeDelivery.method, subtotal, { rates: shippingRates })
+  // Un carrito solo de tarjetas de regalo se entrega por correo: sin envío, igual que en el checkout.
+  const digitalOnly = items.length > 0 && items.every((item) => item.kind === "gift_card")
+  const shipping = getShippingCost(homeDelivery.method, subtotal, { rates: shippingRates, digitalOnly })
   const total = subtotal + shipping - discount
 
   async function handleApplyCoupon() {
