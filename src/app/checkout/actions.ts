@@ -14,6 +14,7 @@ import { checkoutSchema } from "@/server/validators/checkout.validator"
 import { checkoutPreloadSchema } from "@/server/validators/assistant.validator"
 import { resolvePublishedVariantForCheckout, type PreloadCheckoutVariantResult } from "@/server/services/assistant.service"
 import { getPickupStores } from "@/server/services/store.service"
+import { ShippingMethodUnavailableError } from "@/server/services/shipping-methods.service"
 import { buildPurchaseAttribution } from "@/server/services/attribution.service"
 import { VISITOR_COOKIE } from "@/server/services/web-analytics.service"
 import { consumePublicRateLimit } from "@/server/services/public-rate-limit.service"
@@ -65,7 +66,7 @@ interface CreateOrderResult {
   /** Datos para inicializar el checkout de ePayco en el cliente */
   epaycoData?: EpaycoCheckoutData
   error?: string
-  code?: "AUTH_REQUIRED" | "VALIDATION_ERROR" | "ORDER_ERROR"
+  code?: "AUTH_REQUIRED" | "VALIDATION_ERROR" | "ORDER_ERROR" | "SHIPPING_UNAVAILABLE"
 }
 
 export async function createOrder(data: CheckoutData): Promise<CreateOrderResult> {
@@ -252,6 +253,10 @@ export async function createOrder(data: CheckoutData): Promise<CreateOrderResult
     return { success: true, orderId: order.id, epaycoData }
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Error desconocido"
+    if (error instanceof ShippingMethodUnavailableError) {
+      // El cliente vuelve a pedir los envíos encendidos y quita el que se apagó.
+      return { success: false, code: "SHIPPING_UNAVAILABLE", error: message }
+    }
     if (process.env.NODE_ENV === "development") {
       console.error("[createOrder]", message)
     }

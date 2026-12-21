@@ -42,6 +42,8 @@ export interface SeoContext {
   returnWindowDays?: number
   /** Tarifas vigentes. Si no llegan, se usan los valores de respaldo. */
   shipping?: ShippingRates
+  /** Envío que se cotiza. Con el estándar apagado es el express: sin envío gratis y con su tarifa. */
+  quotedShipping?: "standard" | "express"
   delivery?: { min: number; max: number }
   /** Para fijar `priceValidUntil` de forma determinista en pruebas. */
   now?: Date
@@ -194,7 +196,10 @@ export function buildProductJsonLd(product: SeoProduct, ctx: SeoContext): Record
       "@type": "OfferShippingDetails",
       shippingRate: {
         "@type": "MonetaryAmount",
-        value: price >= shipping.freeThreshold ? 0 : shipping.standardCost,
+        value:
+          ctx.quotedShipping === "express"
+            ? shipping.expressCost
+            : price >= shipping.freeThreshold ? 0 : shipping.standardCost,
         currency: "COP",
       },
       shippingDestination: { "@type": "DefinedRegion", addressCountry: "CO" },

@@ -11,8 +11,8 @@ import { buildMetaCommerceParams, trackMetaEvent } from "@/lib/tracking/meta-pix
 import { trackFirstPartyEvent } from "@/lib/tracking/first-party"
 import { cartLineEventData, scrubErrorDetail } from "@/lib/analytics/funnel-events"
 import { COLOMBIA_DEPARTMENTS } from "@/lib/colombia-departments"
-import { getShippingCost } from "@/lib/shipping"
-import { useDeliveryDays, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
+import { getShippingCost, resolveShippingMethod, type ShippingMethodSwitches } from "@/lib/shipping"
+import { useDeliveryDays, useShippingMethods, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
 import {
   clearCheckoutDraft,
   getCheckoutSessionStorage,
@@ -33,6 +33,7 @@ import { validateCouponAction } from "@/server/actions/coupon.actions"
 import { getAddiWidgetEvaluationAction, startAddiPaymentAction } from "@/server/actions/addi.actions"
 import { startMercadoPagoPaymentAction } from "@/server/actions/mercadopago.actions"
 import { getCheckoutPaymentOptionsAction } from "@/server/actions/payment-gateways.actions"
+import { getCheckoutShippingMethodsAction } from "@/server/actions/shipping-methods.actions"
 import { abandonCheckoutOrder, createOrder, getCustomerCheckoutProfile, getPickupStoresAction, resolveCheckoutVariantAction } from "./actions"
 
 const sectionVariants = {
@@ -265,6 +266,22 @@ function CheckoutForm({
     }
   }, [cartReady])
   const shippingRates = useShippingRates()
+  const storefrontShippingMethods = useShippingMethods()
+  /** Envíos encendidos leídos al abrir el checkout: una pestaña abierta antes de un cambio no lo ve por el layout. */
+  const [liveShippingMethods, setLiveShippingMethods] = useState<ShippingMethodSwitches | null>(null)
+  const shippingMethods = liveShippingMethods ?? storefrontShippingMethods
+  useEffect(() => {
+    let cancelled = false
+    void getCheckoutShippingMethodsAction()
+      .then((switches) => {
+        if (!cancelled) setLiveShippingMethods(switches)
+      })
+      // Si no responde, quedan los que trajo la página.
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const deliveryDays = useDeliveryDays()
   const hasEditedForm = useRef(false)
 
@@ -376,10 +393,12 @@ function CheckoutForm({
 
   // Un carrito solo de tarjetas de regalo se entrega por correo: sin envío.
   const digitalOnly = items.length > 0 && items.every((item) => item.kind === "gift_card")
-  const shippingCost = getShippingCost(values.shippingMethod, subtotal, { digitalOnly, rates: shippingRates })
+  // Si el método elegido (o el de un borrador guardado) se apagó en Configuración, se usa el que siga encendido.
+  const shippingMethod = resolveShippingMethod(values.shippingMethod, shippingMethods)
+  const shippingCost = getShippingCost(shippingMethod, subtotal, { digitalOnly, rates: shippingRates })
   const discount = appliedCoupon?.discountAmount ?? 0
   const total = subtotal - discount + shippingCost
-  const isPickup = values.shippingMethod === "pickup" && !digitalOnly
+  const isPickup = shippingMethod === "pickup" && !digitalOnly
   const pickupStore = pickupStores.find((store) => store.id === pickupStoreId)
   const pendingErrors = validateForm(values)
   const firstPendingError = Object.values(pendingErrors)[0]
@@ -527,7 +546,7 @@ function CheckoutForm({
       city: isPickup ? "" : values.city,
       department: isPickup ? "" : values.department,
       postalCode: isPickup ? undefined : values.postalCode || undefined,
-      shippingMethod: isPickup ? "pickup" : values.shippingMethod === "pickup" ? "standard" : values.shippingMethod,
+      shippingMethod: isPickup ? "pickup" : shippingMethod === "pickup" ? resolveShippingMethod("standard", shippingMethods) : shippingMethod,
       pickupStoreId: isPickup ? pickupStoreId : undefined,
       // El pedido nace como ePayco; startAddiPaymentAction / startMercadoPagoPaymentAction lo cambian solo si la pasarela acepta.
       paymentMethod: "epayco",
@@ -606,6 +625,10 @@ function CheckoutForm({
       document.getElementById("public-scroll")?.scrollTo({ top: 0, behavior: "smooth" })
     } else {
       setServerError(result.error ?? "Error al procesar el pedido")
+      // Se apagó el envío elegido mientras compraba: se recargan los envíos y la opción desaparece.
+      if (result.code === "SHIPPING_UNAVAILABLE") {
+        void getCheckoutShippingMethodsAction().then(setLiveShippingMethods).catch(() => {})
+      }
     }
   }
 
@@ -887,40 +910,44 @@ function CheckoutForm({
                   </div>
                 ) : (
                 <div className="space-y-3">
-                  <label className={`flex min-h-16 cursor-pointer items-center justify-between gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
-                    values.shippingMethod === "standard" ? "border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
-                    <div className="flex items-center gap-3">
-                      <input type="radio" name="shippingMethod" value="standard" checked={values.shippingMethod === "standard"}
-                        onChange={() => set("shippingMethod", "standard")} className="h-5 w-5 shrink-0 accent-[#E31C23]" />
-                      <div>
-                        <p className="text-sm font-montserrat font-medium text-[#1C1C1C]">Envío estándar ({deliveryDays.min}-{deliveryDays.max} días hábiles)</p>
-                        {subtotal >= shippingRates.freeThreshold ? (
-                          <p className="text-xs text-green-600 font-montserrat mt-0.5">
-                            ¡Envío gratis en compras desde {formatCOP(shippingRates.freeThreshold)}!
-                          </p>
-                        ) : (
-                          <p className="mt-0.5 font-montserrat text-xs text-[#4A4A4A]">
-                            Agrega {formatCOP(shippingRates.freeThreshold - subtotal)} más y es gratis
-                          </p>
-                        )}
+                  {shippingMethods.standard && (
+                    <label className={`flex min-h-16 cursor-pointer items-center justify-between gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
+                      shippingMethod === "standard" ? "border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
+                      <div className="flex items-center gap-3">
+                        <input type="radio" name="shippingMethod" value="standard" checked={shippingMethod === "standard"}
+                          onChange={() => set("shippingMethod", "standard")} className="h-5 w-5 shrink-0 accent-[#E31C23]" />
+                        <div>
+                          <p className="text-sm font-montserrat font-medium text-[#1C1C1C]">Envío estándar ({deliveryDays.min}-{deliveryDays.max} días hábiles)</p>
+                          {subtotal >= shippingRates.freeThreshold ? (
+                            <p className="text-xs text-green-600 font-montserrat mt-0.5">
+                              ¡Envío gratis en compras desde {formatCOP(shippingRates.freeThreshold)}!
+                            </p>
+                          ) : (
+                            <p className="mt-0.5 font-montserrat text-xs text-[#4A4A4A]">
+                              Agrega {formatCOP(shippingRates.freeThreshold - subtotal)} más y es gratis
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    <span className="text-sm font-montserrat font-medium text-[#1C1C1C]">
-                      {subtotal >= shippingRates.freeThreshold
-                        ? <span className="text-green-600">Gratis</span>
-                        : formatCOP(shippingRates.standardCost)}
-                    </span>
-                  </label>
+                      <span className="text-sm font-montserrat font-medium text-[#1C1C1C]">
+                        {subtotal >= shippingRates.freeThreshold
+                          ? <span className="text-green-600">Gratis</span>
+                          : formatCOP(shippingRates.standardCost)}
+                      </span>
+                    </label>
+                  )}
 
-                  <label className={`flex min-h-16 cursor-pointer items-center justify-between gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
-                    values.shippingMethod === "express" ? "border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
-                    <div className="flex items-center gap-3">
-                      <input type="radio" name="shippingMethod" value="express" checked={values.shippingMethod === "express"}
-                        onChange={() => set("shippingMethod", "express")} className="h-5 w-5 shrink-0 accent-[#E31C23]" />
-                      <p className="text-sm font-montserrat font-medium text-[#1C1C1C]">Envío express ({deliveryDays.expressMin}-{deliveryDays.expressMax} días hábiles)</p>
-                    </div>
-                    <span className="text-sm font-montserrat font-medium text-[#1C1C1C]">{formatCOP(shippingRates.expressCost)}</span>
-                  </label>
+                  {shippingMethods.express && (
+                    <label className={`flex min-h-16 cursor-pointer items-center justify-between gap-3 rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
+                      shippingMethod === "express" ? "border-[#1C1C1C] shadow-[0_0_0_1px_#1C1C1C]" : "border-[#E0E0E0] hover:border-[#4A4A4A]"}`}>
+                      <div className="flex items-center gap-3">
+                        <input type="radio" name="shippingMethod" value="express" checked={shippingMethod === "express"}
+                          onChange={() => set("shippingMethod", "express")} className="h-5 w-5 shrink-0 accent-[#E31C23]" />
+                        <p className="text-sm font-montserrat font-medium text-[#1C1C1C]">Envío express ({deliveryDays.expressMin}-{deliveryDays.expressMax} días hábiles)</p>
+                      </div>
+                      <span className="text-sm font-montserrat font-medium text-[#1C1C1C]">{formatCOP(shippingRates.expressCost)}</span>
+                    </label>
+                  )}
 
                   {pickupStores.length > 0 && (
                     <div className={`rounded-[var(--store-radius-md)] border p-4 transition-[border-color,box-shadow] ${
