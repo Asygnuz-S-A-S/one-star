@@ -31,6 +31,8 @@ export interface ResolveProductContentInput {
   global?: GlobalContentSource | null
   hasWhatsapp?: boolean
   shipping?: ShippingRates
+  /** Umbral de envío gratis que se puede anunciar; null si el estándar está apagado. Sin dato, el de `shipping`. */
+  freeThreshold?: number | null
   delivery?: { min: number; max: number }
 }
 
@@ -94,7 +96,7 @@ export function resolveProductContent(input: ResolveProductContentInput): Resolv
     hasWhatsapp,
     returnWindowDays,
     customPromises: global?.promises,
-    freeThreshold: input.shipping?.freeThreshold,
+    freeThreshold: input.freeThreshold !== undefined ? input.freeThreshold : input.shipping?.freeThreshold,
     delivery: input.delivery,
   })
 

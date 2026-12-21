@@ -801,6 +801,10 @@ model StoreSettings {
   freeShippingThreshold  Int      @default(299900)
   standardShippingCost   Int      @default(14900)
   expressShippingCost    Int      @default(25000)
+  /// Interruptores de los envíos a domicilio en el checkout (Admin → Configuración → Envíos).
+  /// Apagado = no se ofrece ni se acepta en pedidos nuevos. Siempre queda al menos uno encendido.
+  shippingStandardEnabled Boolean @default(true)
+  shippingExpressEnabled  Boolean @default(true)
   /// Razón social. Vacío hasta que el admin la confirme.
   legalName              String?
   taxId                  String?

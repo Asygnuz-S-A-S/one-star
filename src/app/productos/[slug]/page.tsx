@@ -7,8 +7,8 @@ import { notFound } from "next/navigation"
 import Link from "next/link"
 import type { Metadata } from "next"
 import { getProductBySlug } from "@/server/services/product.service"
-import { getDeliveryWindow, getPublicStoreInfo, getShippingRates } from "@/server/services/store-settings.service"
-import { DEFAULT_SHIPPING_RATES } from "@/lib/shipping"
+import { getHomeDeliveryPromise, getPublicStoreInfo, type HomeDeliveryPromise } from "@/server/services/store-settings.service"
+import { DEFAULT_SHIPPING_METHOD_SWITCHES, DEFAULT_SHIPPING_RATES } from "@/lib/shipping"
 import { getPublicSiteContent, getStorefrontSettings } from "@/server/services/site-content.service"
 import { getBrandDetailById } from "@/server/services/brand.service"
 import { getProductReviews, getProductReviewStats } from "@/server/services/review.service"
@@ -26,6 +26,14 @@ import { resolveProductContent } from "@/lib/product-content-resolver"
 import { buildWhatsappUrl } from "@/lib/whatsapp"
 import { getSiteUrl } from "@/lib/site-url"
 import Reveal from "@/components/ui/Reveal"
+
+const FALLBACK_HOME_DELIVERY: HomeDeliveryPromise = {
+  rates: DEFAULT_SHIPPING_RATES,
+  shippingMethods: DEFAULT_SHIPPING_METHOD_SWITCHES,
+  method: "standard",
+  freeThreshold: DEFAULT_SHIPPING_RATES.freeThreshold,
+  delivery: { min: 3, max: 5 },
+}
 
 interface PageProps {
   params: Promise<{ slug: string }>
@@ -78,14 +86,13 @@ export default async function ProductPage({ params, searchParams }: PageProps) {
   if (!product) notFound()
 
   // Consulta secuencial: primero producto, luego dependencias en paralelo
-  const [brandDetail, globalContent, productReviews, productReviewStats, settings, shippingRates, delivery, pickupStores, storefront] = await Promise.all([
+  const [brandDetail, globalContent, productReviews, productReviewStats, settings, homeDelivery, pickupStores, storefront] = await Promise.all([
     product.brandId ? getBrandDetailById(product.brandId) : null,
     getPublicSiteContent(),
     getProductReviews(product.id),
     getProductReviewStats(product.id),
     getPublicStoreInfo().catch(() => null),
-    getShippingRates().catch(() => DEFAULT_SHIPPING_RATES),
-    getDeliveryWindow().catch(() => ({ min: 3, max: 5 })),
+    getHomeDeliveryPromise().catch(() => FALLBACK_HOME_DELIVERY),
     getPickupStores().catch(() => []),
     getStorefrontSettings(),
   ])
@@ -96,8 +103,9 @@ export default async function ProductPage({ params, searchParams }: PageProps) {
     brand: brandDetail,
     global: globalContent,
     hasWhatsapp,
-    shipping: shippingRates,
-    delivery,
+    shipping: homeDelivery.rates,
+    freeThreshold: homeDelivery.freeThreshold,
+    delivery: homeDelivery.delivery,
   })
 
   const displayPrice = getDisplayPrice(product)
@@ -114,8 +122,9 @@ export default async function ProductPage({ params, searchParams }: PageProps) {
       reviews: productReviews,
       reviewStats: productReviewStats,
       returnWindowDays: resolvedContent.returnWindowDays,
-      shipping: shippingRates,
-      delivery,
+      shipping: homeDelivery.rates,
+      quotedShipping: homeDelivery.method,
+      delivery: homeDelivery.delivery,
     }
   )
 

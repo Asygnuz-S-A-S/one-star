@@ -22,6 +22,8 @@ import {
   updateMetaMarketingSettings,
   updateMetaMessagingSettings,
   getPublicStoreInfo,
+  getHomeDeliveryPromise,
+  getPublicStorefrontConfig,
   getStoreSettings,
   updateMetaPixelSettings,
 } from "../store-settings.service"
@@ -65,6 +67,8 @@ const rawSettings = {
   paymentEpaycoEnabled: true,
   paymentMercadoPagoEnabled: true,
   paymentAddiEnabled: true,
+  shippingStandardEnabled: true,
+  shippingExpressEnabled: true,
   giftCardMinAmount: 20_000,
   giftCardMaxAmount: 2_000_000,
   giftCardValidityMonths: 12,
@@ -201,6 +205,43 @@ describe("getPublicStoreInfo", () => {
     vi.mocked(findStoreSettingsReadOnly).mockResolvedValue(null)
 
     expect(await getPublicStoreInfo()).toEqual({ storeName: "One Star", whatsapp: null })
+  })
+})
+
+describe("envío que se promete en la tienda", () => {
+  it("con todo encendido promete el estándar, con envío gratis y su plazo", async () => {
+    vi.mocked(findStoreSettingsReadOnly).mockResolvedValue(rawSettings as never)
+
+    const promise = await getHomeDeliveryPromise()
+
+    expect(promise.method).toBe("standard")
+    expect(promise.freeThreshold).toBe(promise.rates.freeThreshold)
+    expect(promise.delivery).toEqual({ min: rawSettings.deliveryMinDays ?? 3, max: rawSettings.deliveryMaxDays ?? 5 })
+    expect(promise.shippingMethods).toEqual({ standard: true, express: true })
+  })
+
+  it("con el estándar apagado promete el express: sin envío gratis y con el plazo express", async () => {
+    vi.mocked(findStoreSettingsReadOnly).mockResolvedValue({
+      ...rawSettings,
+      shippingStandardEnabled: false,
+      expressDeliveryMinDays: 1,
+      expressDeliveryMaxDays: 2,
+    } as never)
+
+    const promise = await getHomeDeliveryPromise()
+
+    expect(promise.method).toBe("express")
+    expect(promise.freeThreshold).toBeNull()
+    expect(promise.delivery).toEqual({ min: 1, max: 2 })
+  })
+
+  it("la configuración pública de la tienda trae los interruptores de la misma fila", async () => {
+    vi.mocked(findStoreSettingsReadOnly).mockResolvedValue({ ...rawSettings, shippingExpressEnabled: false } as never)
+
+    const config = await getPublicStorefrontConfig()
+
+    expect(config.shippingMethods).toEqual({ standard: true, express: false })
+    expect(findStoreSettingsReadOnly).toHaveBeenCalledTimes(1)
   })
 })
 
