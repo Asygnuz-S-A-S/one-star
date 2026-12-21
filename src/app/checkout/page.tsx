@@ -11,7 +11,7 @@ import { buildMetaCommerceParams, trackMetaEvent } from "@/lib/tracking/meta-pix
 import { trackFirstPartyEvent } from "@/lib/tracking/first-party"
 import { cartLineEventData, scrubErrorDetail } from "@/lib/analytics/funnel-events"
 import { COLOMBIA_DEPARTMENTS } from "@/lib/colombia-departments"
-import { getShippingCost, resolveShippingMethod } from "@/lib/shipping"
+import { getShippingCost, resolveShippingMethod, type ShippingMethodSwitches } from "@/lib/shipping"
 import { useDeliveryDays, useShippingMethods, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
 import {
   clearCheckoutDraft,
@@ -33,6 +33,7 @@ import { validateCouponAction } from "@/server/actions/coupon.actions"
 import { getAddiWidgetEvaluationAction, startAddiPaymentAction } from "@/server/actions/addi.actions"
 import { startMercadoPagoPaymentAction } from "@/server/actions/mercadopago.actions"
 import { getCheckoutPaymentOptionsAction } from "@/server/actions/payment-gateways.actions"
+import { getCheckoutShippingMethodsAction } from "@/server/actions/shipping-methods.actions"
 import { abandonCheckoutOrder, createOrder, getCustomerCheckoutProfile, getPickupStoresAction, resolveCheckoutVariantAction } from "./actions"
 
 const sectionVariants = {
@@ -265,7 +266,22 @@ function CheckoutForm({
     }
   }, [cartReady])
   const shippingRates = useShippingRates()
-  const shippingMethods = useShippingMethods()
+  const storefrontShippingMethods = useShippingMethods()
+  /** Envíos encendidos leídos al abrir el checkout: una pestaña abierta antes de un cambio no lo ve por el layout. */
+  const [liveShippingMethods, setLiveShippingMethods] = useState<ShippingMethodSwitches | null>(null)
+  const shippingMethods = liveShippingMethods ?? storefrontShippingMethods
+  useEffect(() => {
+    let cancelled = false
+    void getCheckoutShippingMethodsAction()
+      .then((switches) => {
+        if (!cancelled) setLiveShippingMethods(switches)
+      })
+      // Si no responde, quedan los que trajo la página.
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const deliveryDays = useDeliveryDays()
   const hasEditedForm = useRef(false)
 
@@ -609,6 +625,10 @@ function CheckoutForm({
       document.getElementById("public-scroll")?.scrollTo({ top: 0, behavior: "smooth" })
     } else {
       setServerError(result.error ?? "Error al procesar el pedido")
+      // Se apagó el envío elegido mientras compraba: se recargan los envíos y la opción desaparece.
+      if (result.code === "SHIPPING_UNAVAILABLE") {
+        void getCheckoutShippingMethodsAction().then(setLiveShippingMethods).catch(() => {})
+      }
     }
   }
 

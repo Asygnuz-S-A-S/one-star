@@ -6,12 +6,10 @@ import { getProducts } from "./product.service"
 import { findVariantForCartDisplay } from "@/server/repositories/variant.repository"
 import { buildStoreKnowledge, STORE_CONTACT_FALLBACK, STORE_KNOWLEDGE } from "@/lib/store-knowledge"
 import { getCheckoutPaymentOptions } from "@/server/services/payment-gateways.service"
-import { getShippingMethodSwitchesOrDefault } from "@/server/services/shipping-methods.service"
 import {
-  getDeliveryWindow,
+  getHomeDeliveryPromise,
   getLegalCompany,
   getPublicStoreInfo,
-  getShippingRates,
 } from "@/server/services/store-settings.service"
 
 const DEFAULT_MODEL = "claude-3-5-haiku-latest"
@@ -186,24 +184,23 @@ export async function sendChatMessage(history: ChatMessage[], message: string): 
 
   const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL
   const knowledge = await Promise.all([
-    getShippingRates(),
-    getDeliveryWindow(),
+    // Tarifas, envíos encendidos y plazo del envío que se cotiza, en una sola lectura.
+    getHomeDeliveryPromise(),
     getLegalCompany(),
     getPublicStoreInfo(),
     getCheckoutPaymentOptions().catch(() => undefined),
-    getShippingMethodSwitchesOrDefault(),
   ])
-    .then(([rates, delivery, company, info, payments, shippingMethods]) =>
+    .then(([homeDelivery, company, info, payments]) =>
       buildStoreKnowledge(
-        rates,
-        delivery,
+        homeDelivery.rates,
+        homeDelivery.delivery,
         {
           email: company.contactEmail?.trim() || STORE_CONTACT_FALLBACK.email,
           // Solo el WhatsApp de la tienda (el del agente); nunca el de un local.
           whatsapp: info.whatsapp?.trim() || null,
         },
         payments,
-        shippingMethods
+        homeDelivery.shippingMethods
       )
     )
     .catch(() => STORE_KNOWLEDGE)

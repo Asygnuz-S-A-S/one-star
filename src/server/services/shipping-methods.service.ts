@@ -5,6 +5,7 @@ import {
 } from "@/server/repositories/store-settings.repository"
 import {
   DEFAULT_SHIPPING_METHOD_SWITCHES,
+  normalizeShippingMethodSwitches,
   type HomeDeliveryMethod,
   type ShippingMethod,
   type ShippingMethodSwitches,
@@ -21,9 +22,18 @@ export const SHIPPING_METHOD_LABELS: Record<HomeDeliveryMethod, string> = {
   express: "Envío express",
 }
 
+/** Convierte las columnas de StoreSettings en interruptores (sin fila, los dos encendidos). */
+export function shippingMethodSwitchesFromRecord(
+  row: { shippingStandardEnabled?: boolean | null; shippingExpressEnabled?: boolean | null } | null | undefined
+): ShippingMethodSwitches {
+  return normalizeShippingMethodSwitches({
+    standard: row?.shippingStandardEnabled ?? true,
+    express: row?.shippingExpressEnabled ?? true,
+  })
+}
+
 export async function getShippingMethodSwitches(): Promise<ShippingMethodSwitches> {
-  const row = await getShippingMethodSwitchesRecord()
-  return { standard: row.shippingStandardEnabled, express: row.shippingExpressEnabled }
+  return shippingMethodSwitchesFromRecord(await getShippingMethodSwitchesRecord())
 }
 
 /** Para la tienda pública: si la lectura falla se ofrecen los dos, como antes de los interruptores. */

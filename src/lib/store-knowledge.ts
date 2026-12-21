@@ -70,7 +70,7 @@ export function buildStoreKnowledge(
 - Cobertura: nacional en la mayoría de municipios de primera y segunda categoría. En municipios de tercera categoría en adelante, el costo y la cobertura pueden variar: el valor exacto se ve en el checkout con la dirección.
 ${shippingMethods.standard
     ? `- Envío estándar: ${cop(rates.standardCost)}. Es gratis en compras desde ${cop(rates.freeThreshold)}.`
-    : "- Envío estándar: por ahora no está disponible."}
+    : "- Envío estándar: por ahora no está disponible. No lo ofrezcas ni prometas envío gratis."}
 ${shippingMethods.express
     ? `- Envío express: ${cop(rates.expressCost)}.`
     : "- Envío express: por ahora no está disponible. No lo ofrezcas."}

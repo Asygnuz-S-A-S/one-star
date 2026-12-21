@@ -3,10 +3,20 @@
 import { revalidatePath } from "next/cache"
 import { requireSuperAdmin, UnauthorizedError } from "@/server/auth/require-admin"
 import {
+  getShippingMethodSwitchesOrDefault,
   ShippingMethodsError,
   updateShippingMethodSwitches,
 } from "@/server/services/shipping-methods.service"
+import type { ShippingMethodSwitches } from "@/lib/shipping"
 import { ShippingMethodSwitchesInputSchema } from "@/server/validators/shipping-methods.validator"
+
+/**
+ * Envíos encendidos ahora. El checkout los vuelve a pedir al abrirse y si un pedido se
+ * rechaza por envío apagado: el layout de una pestaña ya abierta no se entera del cambio.
+ */
+export async function getCheckoutShippingMethodsAction(): Promise<ShippingMethodSwitches> {
+  return getShippingMethodSwitchesOrDefault()
+}
 
 export interface ShippingMethodsActionResult {
   success: boolean

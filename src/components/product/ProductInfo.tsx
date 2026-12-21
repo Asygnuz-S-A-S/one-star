@@ -27,7 +27,7 @@ import { splitHighlight } from "@/lib/product-faq"
 import StickyBuyBar from "./StickyBuyBar"
 import QuantityStepper from "./QuantityStepper"
 import { RETURN_WINDOW_DAYS, type StorePromise } from "@/lib/store-promises"
-import { useDeliveryDays, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
+import { useDeliveryDays, useHomeDelivery } from "@/components/storefront/ShippingRatesProvider"
 import { getProductAvailability } from "@/lib/product-availability"
 import AddiWidget from "@/components/product/AddiWidget"
 import { trackLeadCartStageAction } from "@/server/actions/lead-stage.actions"
@@ -273,8 +273,9 @@ export default function ProductInfo({
   }, [selectedSize, focusSizeSelector])
 
   // Mensajes de confianza y urgencia (HU-12), calculados con datos reales.
-  const shippingRates = useShippingRates()
   const deliveryDays = useDeliveryDays()
+  // El envío que se promete en la ficha: el estándar (con envío gratis) o el express si el estándar está apagado.
+  const homeDelivery = useHomeDelivery()
   const conversionSignals = getConversionSignals({
     price: salePrice ?? basePrice,
     selectedVariantStock: selectedVariant ? selectedVariant.stock : null,
@@ -283,8 +284,8 @@ export default function ProductInfo({
       .filter((v) => v.color === selectedColor)
       .reduce((sum, v) => sum + Math.max(0, v.stock), 0),
     isDigital: product.category?.slug === GIFT_CARD_CATEGORY_SLUG,
-    freeThreshold: shippingRates.freeThreshold,
-    delivery: deliveryDays,
+    freeThreshold: homeDelivery.freeThreshold,
+    delivery: homeDelivery.days,
   })
 
   return (
@@ -569,8 +570,8 @@ export default function ProductInfo({
           <motion.div variants={itemVariants}>
             <DeliveryOptions
               price={salePrice ?? basePrice}
-              freeThreshold={shippingRates.freeThreshold}
-              delivery={deliveryDays}
+              freeThreshold={homeDelivery.freeThreshold}
+              delivery={{ ...deliveryDays, min: homeDelivery.days.min, max: homeDelivery.days.max }}
               pickupStores={pickupStores}
               availableInStores={product.availableInStores !== false}
               storeStockText={labels.storeStock}
@@ -683,8 +684,8 @@ export default function ProductInfo({
 
           <AccordionItem title="Envío y devoluciones">
             <p className="font-montserrat text-sm text-[#4A4A4A] dark:text-gray-300 leading-relaxed">
-              Envío gratis en compras desde {formatCOP(shippingRates.freeThreshold)}. Entregas en todo Colombia de{" "}
-              {deliveryDays.min} a {deliveryDays.max} días hábiles. Devoluciones gratuitas dentro de los{" "}
+              {homeDelivery.freeThreshold !== null && <>Envío gratis en compras desde {formatCOP(homeDelivery.freeThreshold)}. </>}
+              Entregas en todo Colombia de {homeDelivery.days.min} a {homeDelivery.days.max} días hábiles. Devoluciones gratuitas dentro de los{" "}
               {RETURN_WINDOW_DAYS} días siguientes a la compra, siempre que el producto esté en su estado original y sin uso.
             </p>
           </AccordionItem>

@@ -4,7 +4,10 @@ import {
   EXPRESS_SHIPPING_COST,
   STANDARD_SHIPPING_COST,
   STANDARD_SHIPPING_THRESHOLD,
+  getAdvertisedFreeThreshold,
+  getQuotedHomeDelivery,
   getShippingCost,
+  normalizeShippingMethodSwitches,
   resolveShippingMethod,
 } from "@/lib/shipping"
 
@@ -49,5 +52,24 @@ describe("resolveShippingMethod", () => {
 
   it("recoger en tienda no depende de los interruptores", () => {
     expect(resolveShippingMethod("pickup", { standard: false, express: false })).toBe("pickup")
+  })
+})
+
+describe("lo que se promete antes del checkout", () => {
+  const rates = { freeThreshold: 299_900, standardCost: 14_900, expressCost: 25_000 }
+
+  it("con el estándar encendido se cotiza el estándar y se anuncia el envío gratis", () => {
+    expect(getQuotedHomeDelivery({ standard: true, express: false })).toBe("standard")
+    expect(getAdvertisedFreeThreshold(rates, { standard: true, express: true })).toBe(299_900)
+  })
+
+  it("con el estándar apagado se cotiza el express y no hay envío gratis que anunciar", () => {
+    expect(getQuotedHomeDelivery({ standard: false, express: true })).toBe("express")
+    expect(getAdvertisedFreeThreshold(rates, { standard: false, express: true })).toBeNull()
+  })
+
+  it("los dos apagados (una edición directa en la base) se tratan como los dos encendidos", () => {
+    expect(normalizeShippingMethodSwitches({ standard: false, express: false })).toEqual({ standard: true, express: true })
+    expect(normalizeShippingMethodSwitches({ standard: true, express: false })).toEqual({ standard: true, express: false })
   })
 })

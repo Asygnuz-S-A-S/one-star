@@ -38,8 +38,8 @@ export interface ConversionSignalsInput {
   totalStock: number
   /** Producto digital (tarjeta de regalo): no aplica envío ni escasez. */
   isDigital?: boolean
-  /** Umbral de envío gratis vigente. Si no llega, se usa el valor de respaldo. */
-  freeThreshold?: number
+  /** Umbral de envío gratis vigente. Si no llega, se usa el de respaldo; null = no hay envío gratis que anunciar. */
+  freeThreshold?: number | null
   delivery?: { min: number; max: number }
 }
 
@@ -51,7 +51,9 @@ export function getConversionSignals(input: ConversionSignalsInput): ConversionS
   const scarcity = getScarcitySignal(input)
   if (scarcity) signals.push(scarcity)
 
-  signals.push(getShippingSignal(input.price, input.freeThreshold ?? STANDARD_SHIPPING_THRESHOLD))
+  if (input.freeThreshold !== null) {
+    signals.push(getShippingSignal(input.price, input.freeThreshold ?? STANDARD_SHIPPING_THRESHOLD))
+  }
   const delivery = input.delivery ?? DELIVERY_BUSINESS_DAYS
   signals.push({
     kind: "delivery",

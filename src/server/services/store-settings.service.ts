@@ -12,8 +12,15 @@ import {
 import { normalizeCatalogSource, type CatalogSource } from "@/lib/catalog-source"
 import { DEFAULT_GIFT_CARD_LIMITS, type GiftCardLimits } from "@/lib/gift-card"
 import { LEGAL_COMPANY, type LegalCompanyInfo } from "@/lib/legal"
-import { DEFAULT_SHIPPING_RATES, type ShippingMethodSwitches, type ShippingRates } from "@/lib/shipping"
-import { getShippingMethodSwitchesOrDefault } from "@/server/services/shipping-methods.service"
+import {
+  DEFAULT_SHIPPING_RATES,
+  getAdvertisedFreeThreshold,
+  getQuotedHomeDelivery,
+  type HomeDeliveryMethod,
+  type ShippingMethodSwitches,
+  type ShippingRates,
+} from "@/lib/shipping"
+import { shippingMethodSwitchesFromRecord } from "@/server/services/shipping-methods.service"
 import {
   DEFAULT_CHAT_WELCOME,
   DEFAULT_CLUB_HEADLINE,
@@ -308,10 +315,9 @@ export interface PublicStorefrontConfig {
 }
 
 export async function getPublicStorefrontConfig(): Promise<PublicStorefrontConfig> {
-  const [settings, shippingMethods] = await Promise.all([
-    findStoreSettingsReadOnly(),
-    getShippingMethodSwitchesOrDefault(),
-  ])
+  const settings = await findStoreSettingsReadOnly()
+  // La misma fila trae los interruptores de envío: no hace falta otra consulta.
+  const shippingMethods = shippingMethodSwitchesFromRecord(settings)
   const dto = settings
     ? toDTO(settings)
     : toDTO({
@@ -428,6 +434,35 @@ export async function getLegalDocuments() {
     terms: settings?.termsDocumentUrl ?? null,
     privacy: settings?.privacyDocumentUrl ?? null,
     returns: settings?.returnsDocumentUrl ?? null,
+  }
+}
+
+/** Lo que la tienda promete del envío a domicilio antes del checkout: ficha, datos para Google, chat y políticas. */
+export interface HomeDeliveryPromise {
+  rates: ShippingRates
+  shippingMethods: ShippingMethodSwitches
+  /** El envío que se cotiza: el estándar, o el express si el estándar está apagado. */
+  method: HomeDeliveryMethod
+  /** null = el estándar está apagado: no hay envío gratis que anunciar. */
+  freeThreshold: number | null
+  /** Días hábiles del envío que se cotiza. */
+  delivery: { min: number; max: number }
+}
+
+export async function getHomeDeliveryPromise(): Promise<HomeDeliveryPromise> {
+  const settings = await findStoreSettingsReadOnly()
+  const rates = settings ? toShippingRates(settings) : DEFAULT_SHIPPING_RATES
+  const shippingMethods = shippingMethodSwitchesFromRecord(settings)
+  const method = getQuotedHomeDelivery(shippingMethods)
+  return {
+    rates,
+    shippingMethods,
+    method,
+    freeThreshold: getAdvertisedFreeThreshold(rates, shippingMethods),
+    delivery:
+      method === "express"
+        ? { min: settings?.expressDeliveryMinDays ?? 1, max: settings?.expressDeliveryMaxDays ?? 2 }
+        : { min: settings?.deliveryMinDays ?? 3, max: settings?.deliveryMaxDays ?? 5 },
   }
 }
 

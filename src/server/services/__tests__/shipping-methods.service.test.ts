@@ -17,6 +17,7 @@ import {
   getShippingMethodsForAdmin,
   getShippingMethodSwitches,
   getShippingMethodSwitchesOrDefault,
+  shippingMethodSwitchesFromRecord,
   ShippingMethodsError,
   ShippingMethodUnavailableError,
   updateShippingMethodSwitches,
@@ -43,6 +44,14 @@ describe("lectura de interruptores", () => {
 
     expect(await getShippingMethodSwitchesOrDefault()).toEqual({ standard: true, express: true })
     error.mockRestore()
+  })
+
+  it("sin fila los dos quedan encendidos, y los dos apagados en la base no bloquean el checkout", () => {
+    expect(shippingMethodSwitchesFromRecord(null)).toEqual({ standard: true, express: true })
+    expect(shippingMethodSwitchesFromRecord({ shippingStandardEnabled: false, shippingExpressEnabled: false })).toEqual({
+      standard: true,
+      express: true,
+    })
   })
 
   it("arma la lista del admin con nombre y estado de cada envío", async () => {

@@ -4,7 +4,7 @@ import LegalDocument, { LegalList, LegalSection } from "@/components/legal/Legal
 import { LEGAL_LAST_UPDATED } from "@/lib/legal"
 import { STORE_CONTACT_FALLBACK } from "@/lib/store-knowledge"
 import { formatCOP } from "@/lib/shop-utils"
-import { getLegalCompany, getPublicStoreInfo, getShippingRates } from "@/server/services/store-settings.service"
+import { getHomeDeliveryPromise, getLegalCompany, getPublicStoreInfo } from "@/server/services/store-settings.service"
 
 export const metadata: Metadata = {
   title: "Políticas de Envío y Devoluciones | One Star",
@@ -13,7 +13,16 @@ export const metadata: Metadata = {
 }
 
 export default async function EnviosYDevolucionesPage() {
-  const [rates, company, info] = await Promise.all([getShippingRates(), getLegalCompany(), getPublicStoreInfo()])
+  const [homeDelivery, company, info] = await Promise.all([getHomeDeliveryPromise(), getLegalCompany(), getPublicStoreInfo()])
+  const rates = homeDelivery.rates
+  // Con el envío estándar apagado no hay envío gratis: se informa la tarifa del express, que es lo que se cobra.
+  const shippingCostItems =
+    homeDelivery.freeThreshold === null
+      ? [`Envío express: tarifa de ${formatCOP(rates.expressCost)} COP por despacho.`]
+      : [
+          `Envío gratis: aplica automáticamente en compras iguales o superiores a ${formatCOP(homeDelivery.freeThreshold)} COP a nivel nacional.`,
+          `Pedidos inferiores a ${formatCOP(homeDelivery.freeThreshold)} COP: tarifa estándar de ${formatCOP(rates.standardCost)} COP por despacho.`,
+        ]
   // Lo que se llene en Configuración manda; si está vacío, los canales que One Star confirmó.
   const canalContacto = company.contactEmail?.trim() || STORE_CONTACT_FALLBACK.email
   // Solo el WhatsApp de la tienda (Configuración); sin él no se muestra ninguno, nunca el de un local.
@@ -47,8 +56,7 @@ export default async function EnviosYDevolucionesPage() {
       <LegalSection id="costos-de-envio" heading="2. Costos de envío">
         <LegalList
           items={[
-            `Envío gratis: aplica automáticamente en compras iguales o superiores a ${formatCOP(rates.freeThreshold)} COP a nivel nacional.`,
-            `Pedidos inferiores a ${formatCOP(rates.freeThreshold)} COP: tarifa estándar de ${formatCOP(rates.standardCost)} COP por despacho.`,
+            ...shippingCostItems,
             "El valor exacto del envío se desglosa en la pantalla de checkout antes de realizar el pago.",
           ]}
         />

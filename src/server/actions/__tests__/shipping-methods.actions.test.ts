@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     ShippingMethodsError,
     requireSuperAdmin: vi.fn(),
     updateShippingMethodSwitches: vi.fn(),
+    getShippingMethodSwitchesOrDefault: vi.fn(),
     revalidatePath: vi.fn(),
   }
 })
@@ -22,13 +23,14 @@ vi.mock("@/server/auth/require-admin", () => ({
 vi.mock("@/server/services/shipping-methods.service", () => ({
   ShippingMethodsError: mocks.ShippingMethodsError,
   updateShippingMethodSwitches: mocks.updateShippingMethodSwitches,
+  getShippingMethodSwitchesOrDefault: mocks.getShippingMethodSwitchesOrDefault,
 }))
 
 vi.mock("next/cache", () => ({
   revalidatePath: mocks.revalidatePath,
 }))
 
-import { updateShippingMethodsAction } from "../shipping-methods.actions"
+import { getCheckoutShippingMethodsAction, updateShippingMethodsAction } from "../shipping-methods.actions"
 
 function soloEstandar() {
   const formData = new FormData()
@@ -93,5 +95,15 @@ describe("updateShippingMethodsAction", () => {
 
     expect(result).toEqual({ success: false, error: "No se pudieron guardar los envíos" })
     error.mockRestore()
+  })
+})
+
+describe("getCheckoutShippingMethodsAction", () => {
+  it("devuelve los envíos encendidos sin pedir sesión de admin (solo lectura para el checkout)", async () => {
+    vi.clearAllMocks()
+    mocks.getShippingMethodSwitchesOrDefault.mockResolvedValue({ standard: true, express: false })
+
+    expect(await getCheckoutShippingMethodsAction()).toEqual({ standard: true, express: false })
+    expect(mocks.requireSuperAdmin).not.toHaveBeenCalled()
   })
 })

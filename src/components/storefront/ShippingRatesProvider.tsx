@@ -5,6 +5,9 @@ import { DEFAULT_GIFT_CARD_LIMITS } from "@/lib/gift-card"
 import {
   DEFAULT_SHIPPING_METHOD_SWITCHES,
   DEFAULT_SHIPPING_RATES,
+  getAdvertisedFreeThreshold,
+  getQuotedHomeDelivery,
+  type HomeDeliveryMethod,
   type ShippingMethodSwitches,
   type ShippingRates,
 } from "@/lib/shipping"
@@ -70,6 +73,22 @@ export function useShippingRates(): ShippingRates {
 /** Envíos a domicilio encendidos en Admin → Configuración → Envíos. */
 export function useShippingMethods(): ShippingMethodSwitches {
   return useContext(ShippingRatesContext).shippingMethods
+}
+
+/**
+ * Lo que la tienda promete antes del checkout (carrito, ficha): el envío que se cotiza,
+ * el umbral de envío gratis (null si el estándar está apagado) y los días de entrega de ese envío.
+ */
+export function useHomeDelivery(): { method: HomeDeliveryMethod; freeThreshold: number | null; days: { min: number; max: number } } {
+  const ctx = useContext(ShippingRatesContext)
+  const method = getQuotedHomeDelivery(ctx.shippingMethods)
+  return {
+    method,
+    freeThreshold: getAdvertisedFreeThreshold(ctx.shipping, ctx.shippingMethods),
+    days: method === "express"
+      ? { min: ctx.expressDeliveryMinDays, max: ctx.expressDeliveryMaxDays }
+      : { min: ctx.deliveryMinDays, max: ctx.deliveryMaxDays },
+  }
 }
 
 export function useGiftCardValidityMonths(): number {

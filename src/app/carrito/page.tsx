@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { useCart } from "@/store"
 import { formatCOP } from "@/lib/shop-utils"
-import { useGiftCardValidityMonths, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
+import { useGiftCardValidityMonths, useHomeDelivery, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
 import { getShippingCost } from "@/lib/shipping"
 import { applyCoupon, type ApplyCouponResult } from "./actions"
 import AddiWidget from "@/components/product/AddiWidget"
@@ -64,7 +64,9 @@ export default function CarritoPage() {
       : Math.min(couponResult.discountValue!, subtotal)
     : 0
 
-  const shipping = getShippingCost("standard", subtotal, { rates: shippingRates })
+  // Se cotiza el envío que de verdad se ofrece: el estándar, o el express si el estándar está apagado.
+  const homeDelivery = useHomeDelivery()
+  const shipping = getShippingCost(homeDelivery.method, subtotal, { rates: shippingRates })
   const total = subtotal + shipping - discount
 
   async function handleApplyCoupon() {
@@ -87,7 +89,8 @@ export default function CarritoPage() {
           Tu carrito está vacío
         </h1>
         <p className="font-montserrat text-base text-[#4A4A4A] max-w-md">
-          Explora la tienda, los lanzamientos o arma una tarjeta de regalo. El envío estándar es gratis desde {formatCOP(shippingRates.freeThreshold)}.
+          Explora la tienda, los lanzamientos o arma una tarjeta de regalo.
+          {homeDelivery.freeThreshold !== null && <> El envío estándar es gratis desde {formatCOP(homeDelivery.freeThreshold)}.</>}
         </p>
         <div className="mt-2 flex flex-wrap justify-center gap-3">
           <Link
@@ -248,9 +251,9 @@ export default function CarritoPage() {
                   )}
                 </span>
               </div>
-              {shipping > 0 && (
+              {shipping > 0 && homeDelivery.freeThreshold !== null && (
                 <p className="text-xs text-[#4A4A4A]">
-                  Envío gratis en compras mayores a {formatCOP(shippingRates.freeThreshold)}
+                  Envío gratis en compras mayores a {formatCOP(homeDelivery.freeThreshold)}
                 </p>
               )}
             </div>
