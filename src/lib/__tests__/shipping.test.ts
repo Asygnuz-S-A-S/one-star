@@ -4,7 +4,11 @@ import {
   EXPRESS_SHIPPING_COST,
   STANDARD_SHIPPING_COST,
   STANDARD_SHIPPING_THRESHOLD,
+  getAdvertisedFreeThreshold,
+  getQuotedHomeDelivery,
   getShippingCost,
+  normalizeShippingMethodSwitches,
+  resolveShippingMethod,
 } from "@/lib/shipping"
 
 describe("getShippingCost", () => {
@@ -27,5 +31,45 @@ describe("getShippingCost", () => {
   it("un pedido solo digital nunca paga envío, sea cual sea el método", () => {
     expect(getShippingCost("standard", 50_000, { digitalOnly: true })).toBe(0)
     expect(getShippingCost("express", 50_000, { digitalOnly: true })).toBe(0)
+  })
+})
+
+describe("resolveShippingMethod", () => {
+  const expressOff = { standard: true, express: false }
+
+  it("deja el método elegido si está encendido", () => {
+    expect(resolveShippingMethod("standard", expressOff)).toBe("standard")
+    expect(resolveShippingMethod("express", { standard: true, express: true })).toBe("express")
+  })
+
+  it("si el express está apagado (por ejemplo en un borrador guardado) pasa al estándar", () => {
+    expect(resolveShippingMethod("express", expressOff)).toBe("standard")
+  })
+
+  it("si el estándar está apagado pasa al express", () => {
+    expect(resolveShippingMethod("standard", { standard: false, express: true })).toBe("express")
+  })
+
+  it("recoger en tienda no depende de los interruptores", () => {
+    expect(resolveShippingMethod("pickup", { standard: false, express: false })).toBe("pickup")
+  })
+})
+
+describe("lo que se promete antes del checkout", () => {
+  const rates = { freeThreshold: 299_900, standardCost: 14_900, expressCost: 25_000 }
+
+  it("con el estándar encendido se cotiza el estándar y se anuncia el envío gratis", () => {
+    expect(getQuotedHomeDelivery({ standard: true, express: false })).toBe("standard")
+    expect(getAdvertisedFreeThreshold(rates, { standard: true, express: true })).toBe(299_900)
+  })
+
+  it("con el estándar apagado se cotiza el express y no hay envío gratis que anunciar", () => {
+    expect(getQuotedHomeDelivery({ standard: false, express: true })).toBe("express")
+    expect(getAdvertisedFreeThreshold(rates, { standard: false, express: true })).toBeNull()
+  })
+
+  it("los dos apagados (una edición directa en la base) se tratan como los dos encendidos", () => {
+    expect(normalizeShippingMethodSwitches({ standard: false, express: false })).toEqual({ standard: true, express: true })
+    expect(normalizeShippingMethodSwitches({ standard: true, express: false })).toEqual({ standard: true, express: false })
   })
 })

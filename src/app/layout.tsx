@@ -33,7 +33,7 @@ import { getHeaderConfig } from "@/server/repositories/header-config.repository"
 import { getMetaPixelPublicConfig, getPublicStorefrontConfig } from "@/server/services/store-settings.service";
 import { hasVisibleSaleProducts } from "@/server/services/product.service";
 import { isSaleHref } from "@/lib/storefront-copy";
-import { DEFAULT_SHIPPING_RATES } from "@/lib/shipping";
+import { DEFAULT_SHIPPING_METHOD_SWITCHES, DEFAULT_SHIPPING_RATES } from "@/lib/shipping";
 import { DEFAULT_BOTTOM_NAV, DEFAULT_CHAT_WELCOME, DEFAULT_FOOTER_LINKS } from "@/lib/storefront-copy";
 import { DEFAULT_GIFT_CARD_LIMITS } from "@/lib/gift-card";
 import { ShippingRatesProvider } from "@/components/storefront/ShippingRatesProvider";
@@ -74,6 +74,7 @@ export default async function RootLayout({
       console.error("[layout] getPublicStorefrontConfig falló:", error);
       return {
         shipping: DEFAULT_SHIPPING_RATES,
+        shippingMethods: DEFAULT_SHIPPING_METHOD_SWITCHES,
         chatEnabled: true,
         chatWelcome: DEFAULT_CHAT_WELCOME,
         giftCardValidityMonths: DEFAULT_GIFT_CARD_LIMITS.validityMonths,
@@ -110,6 +111,7 @@ export default async function RootLayout({
         <Providers nonce={nonce}>
           <ShippingRatesProvider
             rates={storefront.shipping}
+            shippingMethods={storefront.shippingMethods}
             giftCardValidityMonths={storefront.giftCardValidityMonths}
             deliveryMinDays={storefront.deliveryMinDays}
             deliveryMaxDays={storefront.deliveryMaxDays}

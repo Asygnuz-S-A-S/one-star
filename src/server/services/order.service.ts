@@ -29,6 +29,7 @@ import { getShippingTrackingAdapter } from "../shipping/tracking"
 import { issueAndSendGiftCardsForOrder } from "./gift-card.service"
 import { DEFAULT_SHIPPING_RATES, getShippingCost, type ShippingMethod } from "@/lib/shipping"
 import { getGiftCardLimits, getShippingRates } from "./store-settings.service"
+import { assertShippingMethodAvailable } from "./shipping-methods.service"
 import { DEFAULT_GIFT_CARD_LIMITS, isGiftCardSku, isValidGiftCardAmount } from "@/lib/gift-card"
 import {
   validateCouponForOrder,
@@ -287,6 +288,8 @@ export async function placeOrder(
   // El envío gratis se decide sobre el subtotal antes del descuento. Un pedido
   // solo de tarjetas de regalo es digital: se entrega por correo, sin envío.
   const digitalOnly = pricedItems.every((i) => isGiftCardSku(i.sku))
+  // 0.1 Un envío apagado en Admin → Configuración → Envíos no se acepta aunque el cliente lo mande.
+  await assertShippingMethodAvailable(data.shippingMethod, { digitalOnly })
   const shippingRates = await getShippingRates().catch((error: unknown) => {
     console.error("[order] no se pudieron leer las tarifas de envío:", error)
     return DEFAULT_SHIPPING_RATES

@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from "motion/react"
 import { useCart } from "@/store"
 import { formatCOP } from "@/lib/shop-utils"
 import { PLACEHOLDER_IMAGE_URL } from "@/lib/product-image"
-import { useGiftCardValidityMonths, useShippingRates } from "@/components/storefront/ShippingRatesProvider"
+import { useGiftCardValidityMonths, useHomeDelivery } from "@/components/storefront/ShippingRatesProvider"
 import { getColorSwatchStyle } from "@/lib/colors"
 import AddiWidget from "@/components/product/AddiWidget"
 
@@ -16,7 +16,9 @@ const THUMB_STAGE = "bg-[radial-gradient(ellipse_at_50%_45%,#ffffff_0%,#f7f7f5_5
 
 /** Progreso hacia el envío gratis: motiva a completar el pedido sin esperar al checkout. */
 function FreeShippingProgress({ subtotal }: { subtotal: number }) {
-  const { freeThreshold } = useShippingRates()
+  const { freeThreshold } = useHomeDelivery()
+  // Sin envío estándar no hay envío gratis que prometer.
+  if (freeThreshold === null) return null
   const missing = Math.max(0, freeThreshold - subtotal)
   const progress = Math.min(100, (subtotal / Math.max(freeThreshold, 1)) * 100)
   return (
