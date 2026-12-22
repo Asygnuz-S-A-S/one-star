@@ -61,6 +61,11 @@ export interface AssistantProductsResponse {
    * El asistente debe presentar esos productos como parecidos, no como lo que el cliente pidió.
    */
   relaxedQuery?: string
+  /**
+   * Si en la talla pedida no había nada y se repitió la búsqueda sin talla, la talla que no hay.
+   * Los productos traen en sizesAvailable las tallas que sí tienen stock.
+   */
+  sizeNotAvailable?: string
   note?: string
 }
 
@@ -177,6 +182,7 @@ function mapOrderStatusToClient(status: string): string {
  * Si el texto no encuentra nada, se repite quitando la última palabra (hasta 3 veces y nunca
  * por debajo de una palabra): "chuck 70 negro bota" → "chuck 70 negro" → "chuck 70". Así el
  * asistente no le dice al cliente que no hay cuando el modelo sí existe con otro color o nombre.
+ * Si en la talla pedida no hay nada, se repite sin talla y se avisa en sizeNotAvailable y note.
  */
 export async function searchAssistantProducts(
   query: AssistantProductsQuery,
@@ -195,22 +201,20 @@ export async function searchAssistantProducts(
     ...(query.onSale ? { isOnSaleOnly: true } : {}),
   }
 
-  let result = await getProducts(filter, limit)
+  let { result, relaxedQuery } = await searchRelaxingText(filter, limit)
 
-  let relaxedQuery: string | undefined
-  if (result.total === 0 && filter.q) {
-    const words = filter.q.split(/\s+/).filter(Boolean)
-    for (let attempt = 0; attempt < MAX_RELAXED_SEARCHES && words.length > 1; attempt++) {
-      words.pop()
-      const shorter = words.join(" ")
-      const retry = await getProducts({ ...filter, q: shorter }, limit)
-      if (retry.total > 0) {
-        result = retry
-        relaxedQuery = shorter
-        break
-      }
+  // Sin nada en la talla pedida: se busca el mismo modelo sin talla para poder decir
+  // "en talla 4 no hay, sí en 7 a 11" en vez de "no hay ese modelo".
+  let sizeNotAvailable: string | undefined
+  if (result.total === 0 && filter.talla) {
+    const retry = await searchRelaxingText({ ...filter, talla: undefined }, limit)
+    if (retry.result.total > 0) {
+      result = retry.result
+      relaxedQuery = retry.relaxedQuery
+      sizeNotAvailable = filter.talla
     }
   }
+  const sizeForColors = sizeNotAvailable ? undefined : query.size
 
   const products: AssistantProductDTO[] = result.products.map((prod) => {
     const availableVariants = prod.variants.filter((v) => (v.stock ?? 0) > 0)
@@ -239,20 +243,48 @@ export async function searchAssistantProducts(
       url: productUrl(baseUrl, prod.slug),
       imageUrl: prod.images[0]?.url || "",
       whatsappImageUrl: whatsappImage(prod.images[0]?.url),
-      otherColors: mapOtherColors(prod.colorSiblings ?? [], prod.id, baseUrl, query.size),
+      otherColors: mapOtherColors(prod.colorSiblings ?? [], prod.id, baseUrl, sizeForColors),
     }
   })
+
+  const notes: string[] = []
+  if (sizeNotAvailable) {
+    notes.push(
+      `No hay stock en talla ${sizeNotAvailable}. Estos productos sí tienen stock en otras tallas (sizesAvailable): dile al cliente que en talla ${sizeNotAvailable} no hay y ofrécele esas tallas. No digas que el modelo no existe.`
+    )
+  }
+  if (relaxedQuery) {
+    notes.push(`No hubo coincidencia exacta con "${filter.q}". Estos resultados son para "${relaxedQuery}": preséntalos como opciones parecidas.`)
+  }
 
   return {
     total: result.total,
     products,
-    ...(relaxedQuery
-      ? {
-          relaxedQuery,
-          note: `No hubo coincidencia exacta con "${filter.q}". Estos resultados son para "${relaxedQuery}": preséntalos como opciones parecidas.`,
-        }
-      : {}),
+    ...(relaxedQuery ? { relaxedQuery } : {}),
+    ...(sizeNotAvailable ? { sizeNotAvailable } : {}),
+    ...(notes.length ? { note: notes.join(" ") } : {}),
   }
+}
+
+/**
+ * Busca y, si el texto no encuentra nada, repite quitando la última palabra (hasta 3 veces y nunca
+ * por debajo de una palabra): "chuck 70 negro bota" → "chuck 70 negro" → "chuck 70".
+ */
+async function searchRelaxingText(
+  filter: AppProductFilter,
+  limit: number
+): Promise<{ result: Awaited<ReturnType<typeof getProducts>>; relaxedQuery?: string }> {
+  const result = await getProducts(filter, limit)
+  if (result.total > 0 || !filter.q) return { result }
+
+  const words = filter.q.split(/\s+/).filter(Boolean)
+  for (let attempt = 0; attempt < MAX_RELAXED_SEARCHES && words.length > 1; attempt++) {
+    words.pop()
+    const shorter = words.join(" ")
+    const retry = await getProducts({ ...filter, q: shorter }, limit)
+    if (retry.total > 0) return { result: retry, relaxedQuery: shorter }
+  }
+  return { result }
 }
 
 /**
