@@ -6,6 +6,7 @@ describe("Next Image optimization", () => {
   it("optimiza imágenes locales y hosts declarados en remotePatterns", () => {
     expect(canUseNextImageOptimization("/uploads/banner.jpg")).toBe(true)
     expect(canUseNextImageOptimization("https://res.cloudinary.com/demo/banner.jpg")).toBe(true)
+    expect(canUseNextImageOptimization("https://fotos-onestar.fotos-onestar.workers.dev/p/foto.webp")).toBe(true)
   })
 
   it("deja sin optimizar hosts administrables no configurados", () => {

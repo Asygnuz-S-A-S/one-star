@@ -54,8 +54,9 @@ function CampaignMedia({ slide, priority }: { slide: CampaignHeroSlide; priority
   const desktopImageProps = desktopMedia ? imageProps(desktopMedia, 1920, 1080) : null
 
   return mobileImageProps && !mediaFailed ? <picture key={attempt} className="hero-parallax absolute inset-0 -z-20" data-testid="editorial-hero-media">
-    {desktopImageProps && <source media="(min-width: 1024px)" srcSet={desktopImageProps.srcSet} />}
-    {tabletImageProps && <source media="(min-width: 641px)" srcSet={tabletImageProps.srcSet} />}
+    {/* Sin optimizar (fotos fuera de los hosts de next.config) getImageProps no arma srcSet: se usa el src para que cada pantalla siga recibiendo su versión. */}
+    {desktopImageProps && <source media="(min-width: 1024px)" srcSet={desktopImageProps.srcSet ?? desktopImageProps.src} />}
+    {tabletImageProps && <source media="(min-width: 641px)" srcSet={tabletImageProps.srcSet ?? tabletImageProps.src} />}
     <img {...mobileImageProps} alt={mobileMedia?.alt ?? ""} loading={priority ? "eager" : "lazy"} className="h-full w-full object-cover object-left md:object-[left_center]" onError={handleMediaError} />
   </picture> : <div className="absolute inset-0 -z-20 bg-[radial-gradient(circle_at_78%_40%,#4a4a4a_0,transparent_28%),linear-gradient(135deg,#1c1c1c,#2b2b2b_55%,#e31c23_180%)]" data-testid="editorial-hero-fallback" role="img" aria-label="Campaña One Star" />
 }
