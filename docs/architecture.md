@@ -329,7 +329,7 @@ El sistema de roles administrativos (`SUPER_ADMIN` y `INVENTORY_OPERATOR`) sigue
 | # | Área | Opciones |
 |---|---|---|
 | P1 | **Pasarela de pago** | Resuelto: ePayco, Mercado Pago (Checkout Pro sobre la API de Orders) y Addi (cuotas). Cada una se enciende o apaga en Admin → Configuración → Pasarelas de pago (`StoreSettings.paymentEpaycoEnabled` / `paymentMercadoPagoEnabled` / `paymentAddiEnabled`, todas `true` por defecto; `payment-gateways.service.ts`). Apagada = no se ofrece en el checkout, no se muestra el widget de Addi y `start*PaymentAction` rechaza pagos nuevos; no afecta pagos hechos ni webhooks. El servicio no deja guardar sin al menos una pasarela encendida y con credenciales. Ver «Integración con Mercado Pago» |
-| P2 | **Carga de imágenes** | ✅ Cloudinary — `POST /api/upload` acepta multipart y retorna `secure_url` |
+| P2 | **Carga de imágenes** | ✅ Cloudflare (Worker `fotos-onestar` + R2, desde dic. 2026; antes Cloudinary) — `POST /api/upload` acepta multipart y retorna la URL pública |
 | P3 | **Email transaccional** | Resend vs SendGrid vs SMTP propio para confirmaciones de pedido |
 | P4 | **ERP concreto a conectar** | Arquitectura agnóstica ya construida. Definir qué ERP usar y activar su adaptador |
 | P5 | **WhatsApp Business** | Cloud API Meta vs Twilio; trigger en nuevo pedido |
@@ -760,7 +760,15 @@ MERCADOPAGO_ACCESS_TOKEN=APP_USR-... # Access Token (solo servidor). Pruebas en 
 MERCADOPAGO_WEBHOOK_SECRET=...       # "Firma secreta" de Configuración de Webhooks (evento Order). Sin ella el webhook responde 503
 MERCADOPAGO_MAX_INSTALLMENTS=12      # Opcional: máximo de cuotas con tarjeta (1 a 36)
 
-# Cloudinary (carga de imágenes de productos — ver src/app/api/upload/route.ts)
+# Almacenamiento de fotos (src/server/storage — /api/upload, /api/mcp/upload, subir_imagen, PDF legales)
+# Desde dic. 2026 todo se sube al Worker `fotos-onestar` de Cloudflare (bucket R2 detrás):
+# PUT {FOTOS_BASE_URL}/u/{carpeta}/{nombre}.{ext} con "Authorization: Bearer {FOTOS_UPLOAD_SECRET}".
+# Las fotos JPG/PNG/AVIF/WebP se convierten a WebP (lado largo máx. 2400 px) con el sharp que trae Next;
+# GIF, video y PDF suben tal cual. Si STORAGE_PROVIDER no está y FOTOS_BASE_URL sí, se usa Cloudflare.
+STORAGE_PROVIDER=cloudflare      # "cloudflare" (recomendado) o "cloudinary" (cuenta deshabilitada, solo compatibilidad)
+FOTOS_BASE_URL=https://fotos-onestar.fotos-onestar.workers.dev  # Host del Worker (también en src/lib/store-photo-host.ts)
+FOTOS_UPLOAD_SECRET=...          # Mismo valor que el secreto UPLOAD_SECRET del Worker (solo servidor)
+# Cloudinary (solo compatibilidad; la cuenta ljyyhmry está deshabilitada y su API responde "disabled customer")
 CLOUDINARY_CLOUD_NAME=...        # Nombre del cloud (Dashboard > Settings)
 CLOUDINARY_API_KEY=...           # API Key
 CLOUDINARY_API_SECRET=...        # API Secret (solo servidor)

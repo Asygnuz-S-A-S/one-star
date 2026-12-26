@@ -2477,7 +2477,7 @@ export default function LandingBuilderList({ actions, initialSections, initialGl
                     ) : (
                       <div className="space-y-2">
                         <div>
-                          <label className="block text-[11px] font-bold text-gray-600 mb-1 uppercase tracking-wider">URL de Video (MP4 / WebM / Cloudinary)</label>
+                          <label className="block text-[11px] font-bold text-gray-600 mb-1 uppercase tracking-wider">URL de Video (MP4 / WebM)</label>
                           <input
                             type="text"
                             value={slide.videoUrl || ""}

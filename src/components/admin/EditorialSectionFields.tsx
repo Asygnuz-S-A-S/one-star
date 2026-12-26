@@ -206,7 +206,7 @@ function SpinSequence({ onApply }: { onApply: (frames: string[]) => void }) {
   }
   return <div className="rounded border border-gray-200 bg-gray-50 p-3">
     <label className={label} htmlFor="campaign-spin-first">Giro 360: link del primer cuadro</label>
-    <input id="campaign-spin-first" value={first} onChange={(event) => setFirst(event.target.value)} className={input} placeholder="https://res.cloudinary.com/.../hoka-giro-00.webp" />
+    <input id="campaign-spin-first" value={first} onChange={(event) => setFirst(event.target.value)} className={input} placeholder="https://fotos-onestar.fotos-onestar.workers.dev/.../hoka-giro-00.webp" />
     <div className="mt-2 flex items-end gap-2">
       <div className="w-28"><label className={label} htmlFor="campaign-spin-count">Cuadros</label><input id="campaign-spin-count" type="number" min={2} max={MAX_HERO_ANGLES} value={count} onChange={(event) => setCount(Number(event.target.value))} className={input} /></div>
       <button type="button" onClick={apply} className="min-h-11 rounded bg-[#1C1C1C] px-4 text-xs font-bold uppercase tracking-wider text-white hover:bg-black">Armar giro</button>
