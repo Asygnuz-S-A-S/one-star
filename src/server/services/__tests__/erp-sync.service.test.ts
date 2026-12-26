@@ -9,6 +9,7 @@ vi.mock("@/server/erp", () => ({
 vi.mock("@/server/db/prisma", () => ({ prisma: {} }))
 vi.mock("@/server/repositories/order.repository", () => ({
   getReservedQuantities: vi.fn().mockResolvedValue(new Map()),
+  rebalanceReservationBacking: vi.fn().mockResolvedValue(0),
 }))
 vi.mock("@/server/repositories/product-color.repository", () => ({
   findManyProductColors: vi.fn().mockResolvedValue([]),

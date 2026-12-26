@@ -435,6 +435,9 @@ model OrderItem {
   // variantId registra la talla×color exacta comprada. Nullable por pedidos previos a la migración.
   variantId String?
   variant   Variant? @relation(fields: [variantId], references: [id])
+  /// Unidades de la línea apartadas por el checkout que la última carga de stock (Mekano, Excel o
+  /// ERP) dijo que ya no existen en bodega. Al liberar la reserva no vuelven a la venta.
+  unbackedQuantity Int @default(0)
 }
 
 // ─────────────────────────────────────────────
