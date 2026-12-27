@@ -1457,3 +1457,90 @@ describe("compatibilidad con el Excel que exporta el admin", () => {
     expect(matchHeader("Stock One Star Unicentro")).toBe("stockUnicentro")
   })
 })
+
+describe("Converse: código de Mekano sin «C» y código de la tienda con «C»", () => {
+  const tiendaConC = {
+    id: "prod-1j793c",
+    slug: "1J793C",
+    name: "CONVERSE CHUCK TAYLOR ALL STAR HIGH TOP GRIS",
+    erpId: null,
+    basePrice: 359000,
+    salePrice: 287200,
+    isOnSale: true,
+    description: null,
+    extendedDescription: null,
+    gender: "UNISEX",
+    isPublished: true,
+    availableOnline: true,
+    availableInStores: true,
+    categoryId: "cat-calzado",
+    category: { id: "cat-calzado", name: "Calzado" },
+    brandId: "brand-converse",
+    brand: { id: "brand-converse", name: "Converse" },
+    images: [],
+    variants: [{ id: "var-1j793c-9", sku: "1J793C_9", size: "9", color: "GRIS", stock: 4, erpId: null }],
+  }
+
+  const filaMekano = (overrides: Record<string, unknown> = {}) =>
+    baseRow({
+      sku: "1J793_9",
+      name: "CONVERSE CHUCK TAYLOR ALL STAR HIGH TOP GRIS",
+      brandName: "Converse",
+      price: 359000,
+      size: "9",
+      color: "GRIS",
+      stock: 3,
+      ...overrides,
+    })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockIsErpCatalogOwner.mockResolvedValue(false)
+    mockFindVariantsBySkus.mockResolvedValue([])
+    mockFindProductsByIdsForImport.mockResolvedValue([])
+    mockFindProductsByBaseSkus.mockImplementation(async (bases: string[]) =>
+      bases.some((b) => b.toUpperCase() === "1J793C") ? [tiendaConC] : []
+    )
+  })
+
+  it("si la tienda ya tiene la referencia con «C», actualiza ese producto y no crea un duplicado", async () => {
+    const buffer = buildBuffer([filaMekano()])
+    const preview = await previewProductImport(buffer)
+
+    expect(preview.rows[0]).toMatchObject({ action: "update_variant", sku: "1J793C_9" })
+    expect(preview.rows[0].message).toContain("«1J793_9» se cargó como «1J793C_9»")
+    expect(preview.summary).toMatchObject({ newProducts: 0, newVariants: 0, updatedVariants: 1 })
+    expect(preview.products[0]).toMatchObject({ productId: "prod-1j793c", isExisting: true })
+
+    const result = await applyProductImport(buffer, preview.fingerprint)
+    expect(result.newProducts).toBe(0)
+    expect(txMock.product.create).not.toHaveBeenCalled()
+    expect(txMock.variant.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "var-1j793c-9" }, data: expect.objectContaining({ stock: 3 }) })
+    )
+  })
+
+  it("si la tienda no tiene la referencia con «C», la crea tal cual viene", async () => {
+    mockFindProductsByBaseSkus.mockResolvedValue([])
+    const preview = await previewProductImport(buildBuffer([filaMekano({ sku: "A99999_9" })]))
+
+    expect(preview.rows[0]).toMatchObject({ action: "create_product", sku: "A99999_9" })
+  })
+
+  it("el mismo tenis con y sin «C» en el archivo se marca como duplicado", async () => {
+    const preview = await previewProductImport(
+      buildBuffer([filaMekano(), filaMekano({ sku: "1J793C_9", stock: 5 })])
+    )
+
+    const errores = preview.rows.filter((r) => r.action === "error")
+    expect(errores).toHaveLength(1)
+    expect(errores[0].message).toContain("duplicados")
+    expect(preview.summary.updatedVariants).toBe(1)
+  })
+
+  it("no toca referencias de otras marcas", async () => {
+    const preview = await previewProductImport(buildBuffer([filaMekano({ brandName: "Nike", sku: "1J793_9" })]))
+
+    expect(preview.rows[0]).toMatchObject({ action: "create_product", sku: "1J793_9" })
+  })
+})
