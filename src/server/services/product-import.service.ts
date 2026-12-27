@@ -5,7 +5,7 @@ import * as fflate from "fflate"
 import * as XLSX from "xlsx"
 import { findManyCategories } from "@/server/repositories/category.repository"
 import { findManyBrands } from "@/server/repositories/brand.repository"
-import { parseSku } from "@/lib/sku"
+import { converseStoreBaseSku, parseSku, replaceSkuBase } from "@/lib/sku"
 import {
   findProductsByBaseSkus,
   findProductsByIdsForImport,
@@ -1069,6 +1069,47 @@ async function planImport(
     })
   }
 
+  // 7b. Converse: Mekano usa la referencia sin «C» (1J793) y la tienda la tiene con «C» (1J793C).
+  // Si el archivo trae el código de Mekano y la tienda ya tiene el producto con «C», la fila
+  // actualiza ese producto en vez de crear un duplicado.
+  const converseAliasedFrom = new Map<number, string>()
+  const converseAliasByBase = new Map<string, string>()
+  for (const r of preparedRows) {
+    const base = parseSku(r.row.sku).baseSku.trim()
+    const alias = converseStoreBaseSku(base, r.row.brandName)
+    if (alias) converseAliasByBase.set(base, alias)
+  }
+  if (converseAliasByBase.size > 0) {
+    const storeProducts = await findProductsByBaseSkus([...new Set(converseAliasByBase.values())])
+    const storeSlugs = new Set(storeProducts.map((p) => p.slug.toLowerCase()))
+    const aliasedSkuSizes = new Map<string, number>()
+    for (let i = 0; i < preparedRows.length; i++) {
+      const r = preparedRows[i]
+      const base = parseSku(r.row.sku).baseSku.trim()
+      const alias = converseAliasByBase.get(base)
+      if (alias && storeSlugs.has(alias.toLowerCase())) {
+        converseAliasedFrom.set(r.rowNumber, r.row.sku)
+        r.row = { ...r.row, sku: replaceSkuBase(r.row.sku, base, alias) }
+      }
+      // El mismo tenis puede venir con y sin «C» en el archivo: se marca como duplicado.
+      const key = `${r.row.sku.toUpperCase()}|${r.row.size}`
+      const firstRowNumber = aliasedSkuSizes.get(key)
+      if (firstRowNumber !== undefined) {
+        rowResults.push({
+          rowNumber: r.rowNumber,
+          sku: r.row.sku,
+          productName: r.row.name,
+          action: "error",
+          message: `SKU y talla duplicados en el archivo (filas ${firstRowNumber} y ${r.rowNumber}): en Converse el código sin «C» es el mismo de la tienda con «C»`,
+        })
+        preparedRows.splice(i, 1)
+        i--
+        continue
+      }
+      aliasedSkuSizes.set(key, r.rowNumber)
+    }
+  }
+
   // 8. Consultar variantes y productos existentes en la BD para planear create/update y verificar ERP
   const skus = preparedRows.map((r) => r.row.sku)
   const baseSkus = [
@@ -1280,6 +1321,8 @@ async function planImport(
             : "create_product"
 
       const warnings: string[] = []
+      const converseOriginalSku = converseAliasedFrom.get(v.rowNumber)
+      if (converseOriginalSku) warnings.push(`Converse: «${converseOriginalSku}» se cargó como «${v.row.sku}», el código de la tienda`)
       if (v.isRecoveredFromDate) warnings.push("talla recuperada de fecha")
       if (!hasImages) warnings.push("sin fotos")
       if (v.row.metaTitle && v.row.metaTitle.length > 60) {

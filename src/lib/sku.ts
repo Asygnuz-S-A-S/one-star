@@ -66,3 +66,22 @@ export function getDisplaySku(
   const reference = pool.find((v) => v.sku)
   return reference ? parseSku(reference.sku).baseSku : null
 }
+
+/**
+ * Converse: Mekano usa la referencia sin «C» (1J793) y la tienda la guarda con «C» (1J793C).
+ * Devuelve la referencia con «C» que habría que buscar en la tienda, o null si no aplica
+ * (otra marca, o la referencia ya termina en C).
+ */
+export function converseStoreBaseSku(baseSku: string, brandName: string | null | undefined): string | null {
+  const base = baseSku.trim()
+  const brand = (brandName ?? "").trim().toLowerCase()
+  if (!base || !brand.startsWith("converse")) return null
+  if (/c$/i.test(base)) return null
+  return `${base}C`
+}
+
+/** Cambia la referencia de un SKU conservando la talla: ("1J793_9", "1J793", "1J793C") → "1J793C_9". */
+export function replaceSkuBase(sku: string, baseSku: string, newBaseSku: string): string {
+  const trimmed = sku.trim()
+  return trimmed.startsWith(baseSku) ? newBaseSku + trimmed.slice(baseSku.length) : trimmed
+}
