@@ -5,12 +5,16 @@ vi.mock("server-only", () => ({}))
 import {
   CloudflareAdapter,
   folderSlug,
+  isPrivateIp,
   loadSharp,
   MAX_UPLOAD_BYTES,
+  type HostLookup,
   type SharpFactory,
 } from "../cloudflare.adapter"
 
 const BASE = "https://fotos-onestar.fotos-onestar.workers.dev"
+/** DNS simulado: todo resuelve a una IP pública (sin salir a internet en las pruebas). */
+const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }]
 const KEY_RE = /^u\/[a-z0-9-]{1,40}\/[a-z0-9-]{8,80}\.(webp|jpg|jpeg|png|gif|avif|mp4|webm|mov|pdf)$/
 
 function dataUri(mime: string, bytes: Buffer | string = "contenido"): string {
@@ -163,7 +167,7 @@ describe("CloudflareAdapter", () => {
       if (init?.method === "PUT") return okResponse()
       return new Response(Buffer.from("foto-remota"), { status: 200, headers: { "Content-Type": "application/octet-stream" } })
     })
-    const adapter = new CloudflareAdapter({ fetch: fetchMock as unknown as typeof fetch, sharp: null, randomName: () => "abcdefgh12345678" })
+    const adapter = new CloudflareAdapter({ fetch: fetchMock as unknown as typeof fetch, sharp: null, randomName: () => "abcdefgh12345678", lookup: publicLookup })
     await adapter.uploadImage("https://ejemplo.com/fotos/tenis.png", { folder: "one-star/productos" })
     const put = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
     expect(put[0]).toBe(`${BASE}/u/productos/abcdefgh12345678.png`)
@@ -172,22 +176,76 @@ describe("CloudflareAdapter", () => {
 
   it("no descarga de http, de la red local ni archivos remotos grandes o con error", async () => {
     const fetchMock = vi.fn(async () => new Response("x", { status: 200, headers: { "Content-Type": "image/jpeg" } }))
-    const adapter = new CloudflareAdapter({ fetch: fetchMock as unknown as typeof fetch, sharp: null })
+    const adapter = new CloudflareAdapter({ fetch: fetchMock as unknown as typeof fetch, sharp: null, lookup: publicLookup })
     await expect(adapter.uploadImage("http://ejemplo.com/a.jpg")).rejects.toThrow(/https públicas/)
     await expect(adapter.uploadImage("https://localhost/a.jpg")).rejects.toThrow(/https públicas/)
     await expect(adapter.uploadImage("https://192.168.1.10/a.jpg")).rejects.toThrow(/https públicas/)
+    await expect(adapter.uploadImage("https://8.8.8.8/a.jpg")).rejects.toThrow(/https públicas/)
     await expect(adapter.uploadImage("https://[::1]/a.jpg")).rejects.toThrow(/https públicas/)
+    await expect(adapter.uploadImage("https://db/a.jpg")).rejects.toThrow(/https públicas/)
+    await expect(adapter.uploadImage("https://ejemplo.com:5432/a.jpg")).rejects.toThrow(/https públicas/)
     await expect(adapter.uploadImage("nada")).rejects.toThrow(/no es válida/)
     expect(fetchMock).not.toHaveBeenCalled()
 
+    const opts = { sharp: null, lookup: publicLookup }
     const big = vi.fn(async () => new Response("x", { status: 200, headers: { "Content-Length": String(MAX_UPLOAD_BYTES + 1), "Content-Type": "image/jpeg" } }))
-    await expect(new CloudflareAdapter({ fetch: big as never, sharp: null }).uploadImage("https://ejemplo.com/a.jpg")).rejects.toThrow(/30 MB/)
+    await expect(new CloudflareAdapter({ fetch: big as never, ...opts }).uploadImage("https://ejemplo.com/a.jpg")).rejects.toThrow(/30 MB/)
     const missing = vi.fn(async () => new Response("", { status: 404 }))
-    await expect(new CloudflareAdapter({ fetch: missing as never, sharp: null }).uploadImage("https://ejemplo.com/a.jpg")).rejects.toThrow(/HTTP 404/)
+    await expect(new CloudflareAdapter({ fetch: missing as never, ...opts }).uploadImage("https://ejemplo.com/a.jpg")).rejects.toThrow(/HTTP 404/)
     const down = vi.fn(async () => {
       throw new TypeError("fetch failed")
     })
-    await expect(new CloudflareAdapter({ fetch: down as never, sharp: null }).uploadImage("https://ejemplo.com/a.jpg")).rejects.toThrow(/descargar/)
+    await expect(new CloudflareAdapter({ fetch: down as never, ...opts }).uploadImage("https://ejemplo.com/a.jpg")).rejects.toThrow(/descargar/)
+  })
+
+  it("no descarga un dominio que resuelve a la red interna (SSRF por DNS)", async () => {
+    const fetchMock = vi.fn(async () => new Response("x", { status: 200, headers: { "Content-Type": "image/jpeg" } }))
+    for (const address of ["127.0.0.1", "10.0.0.5", "169.254.169.254", "172.18.0.2", "::1", "fd00::1", "::ffff:192.168.0.1"]) {
+      const lookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }, { address, family: address.includes(":") ? 6 : 4 }]
+      const adapter = new CloudflareAdapter({ fetch: fetchMock as unknown as typeof fetch, sharp: null, lookup })
+      await expect(adapter.uploadImage("https://trampa.ejemplo.com/a.jpg")).rejects.toThrow(/https públicas/)
+    }
+    const noResuelve: HostLookup = async () => {
+      throw new Error("ENOTFOUND")
+    }
+    await expect(new CloudflareAdapter({ fetch: fetchMock as never, sharp: null, lookup: noResuelve }).uploadImage("https://no-existe.ejemplo.com/a.jpg")).rejects.toThrow(/descargar/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("sigue redirecciones validando cada destino y corta las que van a la red interna", async () => {
+    const lookup: HostLookup = async (host) => [{ address: host === "interno.ejemplo.com" ? "10.0.0.7" : "93.184.216.34", family: 4 }]
+    const redirige = (to: string) => new Response(null, { status: 302, headers: { Location: to } })
+
+    const aInterno = vi.fn(async () => redirige("https://interno.ejemplo.com/secreto.jpg"))
+    await expect(new CloudflareAdapter({ fetch: aInterno as never, sharp: null, lookup }).uploadImage("https://cdn.ejemplo.com/a.jpg")).rejects.toThrow(/https públicas/)
+    expect(aInterno).toHaveBeenCalledTimes(1)
+
+    const aHttp = vi.fn(async () => redirige("http://cdn.ejemplo.com/a.jpg"))
+    await expect(new CloudflareAdapter({ fetch: aHttp as never, sharp: null, lookup }).uploadImage("https://cdn.ejemplo.com/a.jpg")).rejects.toThrow(/https públicas/)
+
+    const bucle = vi.fn(async () => redirige("/otra.jpg"))
+    await expect(new CloudflareAdapter({ fetch: bucle as never, sharp: null, lookup }).uploadImage("https://cdn.ejemplo.com/a.jpg")).rejects.toThrow(/demasiadas veces/)
+
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") return okResponse()
+      const href = String(input)
+      if (href.endsWith("/a.jpg")) return redirige("/fotos/final.jpg")
+      return new Response(Buffer.from("foto"), { status: 200, headers: { "Content-Type": "image/jpeg" } })
+    })
+    await new CloudflareAdapter({ fetch: fetchMock as unknown as typeof fetch, sharp: null, lookup }).uploadImage("https://cdn.ejemplo.com/a.jpg")
+    expect(String(fetchMock.mock.calls[1][0])).toBe("https://cdn.ejemplo.com/fotos/final.jpg")
+    expect((fetchMock.mock.calls[0][1] as RequestInit).redirect).toBe("manual")
+  })
+})
+
+describe("isPrivateIp", () => {
+  it("marca como internas las IP locales, reservadas y de metadatos; deja pasar las públicas", () => {
+    for (const ip of ["0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.31.255.255", "192.168.1.1", "198.18.0.1", "224.0.0.1", "::", "::1", "fc00::1", "fe80::1", "ff02::1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "no-es-ip"]) {
+      expect(isPrivateIp(ip)).toBe(true)
+    }
+    for (const ip of ["93.184.216.34", "8.8.8.8", "172.32.0.1", "2606:4700::6810:84e5", "::ffff:8.8.8.8"]) {
+      expect(isPrivateIp(ip)).toBe(false)
+    }
   })
 })
 

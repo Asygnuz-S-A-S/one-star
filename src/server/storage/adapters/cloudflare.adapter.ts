@@ -1,5 +1,7 @@
 import "server-only"
 import { randomBytes } from "node:crypto"
+import { lookup as dnsLookup } from "node:dns/promises"
+import { isIP } from "node:net"
 import { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
@@ -86,10 +88,19 @@ export function loadSharp(cwd: string = process.cwd()): SharpFactory | null {
   return null
 }
 
+/** Resuelve un nombre a sus IP (inyectable en pruebas). */
+export type HostLookup = (hostname: string) => Promise<Array<{ address: string; family: number }>>
+
+const defaultLookup: HostLookup = (hostname) => dnsLookup(hostname, { all: true, verbatim: true })
+
+/** Saltos de redirección que se siguen al descargar una URL remota; cada uno se valida de nuevo. */
+const MAX_REDIRECTS = 3
+
 interface CloudflareAdapterDeps {
   fetch?: typeof fetch
   sharp?: SharpFactory | null
   randomName?: () => string
+  lookup?: HostLookup
 }
 
 interface FileData {
@@ -114,16 +125,62 @@ export function folderSlug(folder?: string): string {
   return slug || "productos"
 }
 
-/** Hosts que nunca se descargan desde el servidor (red local o del propio servidor). */
-function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "")
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const [a, b] = host.split(".").map(Number)
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+/** IPv4 de red local, del propio servidor, compartidas o reservadas: nunca se descargan. */
+function isPrivateIPv4(ip: string): boolean {
+  const [a, b] = ip.split(".").map(Number)
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) || // CGNAT
+    (a === 169 && b === 254) || // link-local y metadatos de la nube
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224 // multicast y reservadas
+  )
+}
+
+/** `true` si la IP (v4 o v6) no es una dirección pública de internet. */
+export function isPrivateIp(address: string): boolean {
+  const ip = address.toLowerCase().replace(/^\[|\]$/g, "")
+  if (isIP(ip) === 4) return isPrivateIPv4(ip)
+  if (isIP(ip) !== 6) return true
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip)
+  if (mapped) return isPrivateIPv4(mapped[1])
+  return (
+    ip === "::" ||
+    ip === "::1" ||
+    /^f[cd]/.test(ip) || // fc00::/7 privadas
+    /^fe[89ab]/.test(ip) || // fe80::/10 link-local
+    ip.startsWith("ff") || // multicast
+    ip.startsWith("64:ff9b:") // NAT64 hacia IPv4 arbitrarias
+  )
+}
+
+/**
+ * Valida una URL remota antes de pedirla desde el servidor (evita SSRF): https, sin usuario ni
+ * puerto, nombre de dominio con punto (no IPs escritas ni nombres internos de Docker) y que TODAS
+ * las IP a las que resuelve sean públicas.
+ */
+async function assertPublicHttpsUrl(url: URL, lookup: HostLookup): Promise<void> {
+  const reject = () => {
+    throw new Error("Solo se descargan archivos de URLs https públicas.")
   }
-  // IPv6 literal: solo se aceptan nombres de dominio.
-  return host.includes(":")
+  if (url.protocol !== "https:" || url.username || url.password) reject()
+  if (url.port && url.port !== "443") reject()
+  const host = url.hostname.toLowerCase().replace(/\.$/, "")
+  if (isIP(host.replace(/^\[|\]$/g, "")) || !host.includes(".")) reject()
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) reject()
+
+  let addresses: Array<{ address: string }>
+  try {
+    addresses = await lookup(host)
+  } catch {
+    throw new Error("No se pudo descargar el archivo de esa URL.")
+  }
+  if (addresses.length === 0 || addresses.some(({ address }) => isPrivateIp(address))) reject()
 }
 
 export class CloudflareAdapter implements IStorageAdapter {
@@ -132,6 +189,7 @@ export class CloudflareAdapter implements IStorageAdapter {
   private readonly fetchImpl: typeof fetch
   private readonly sharpOverride: SharpFactory | null | undefined
   private readonly randomName: () => string
+  private readonly lookup: HostLookup
 
   constructor(deps: CloudflareAdapterDeps = {}) {
     const base = process.env.FOTOS_BASE_URL?.trim()
@@ -156,6 +214,7 @@ export class CloudflareAdapter implements IStorageAdapter {
     this.fetchImpl = deps.fetch ?? fetch
     this.sharpOverride = deps.sharp
     this.randomName = deps.randomName ?? (() => randomBytes(12).toString("hex"))
+    this.lookup = deps.lookup ?? defaultLookup
   }
 
   async uploadImage(source: string, options?: UploadOptions): Promise<UploadResult> {
@@ -182,20 +241,28 @@ export class CloudflareAdapter implements IStorageAdapter {
     } catch {
       throw new Error("La URL del archivo no es válida.")
     }
-    if (url.protocol !== "https:" || url.username || url.password || isPrivateHost(url.hostname)) {
-      throw new Error("Solo se descargan archivos de URLs https públicas.")
-    }
 
-    let response: Response
-    try {
-      response = await this.fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS) })
-    } catch {
-      throw new Error("No se pudo descargar el archivo de esa URL.")
+    // Las redirecciones se siguen a mano para validar cada destino (una URL pública no puede
+    // rebotar a la red interna del servidor).
+    let response: Response | null = null
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      await assertPublicHttpsUrl(url, this.lookup)
+      try {
+        response = await this.fetchImpl(url, { redirect: "manual", signal: AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS) })
+      } catch {
+        throw new Error("No se pudo descargar el archivo de esa URL.")
+      }
+      const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
+      if (!location) break
+      if (hop === MAX_REDIRECTS) throw new Error("La URL redirige demasiadas veces.")
+      try {
+        url = new URL(location, url)
+      } catch {
+        throw new Error("No se pudo descargar el archivo de esa URL.")
+      }
+      response = null
     }
-    const finalUrl = response.url ? new URL(response.url) : url
-    if (finalUrl.protocol !== "https:" || isPrivateHost(finalUrl.hostname)) {
-      throw new Error("Solo se descargan archivos de URLs https públicas.")
-    }
+    if (!response) throw new Error("No se pudo descargar el archivo de esa URL.")
     if (!response.ok) throw new Error(`No se pudo descargar el archivo (HTTP ${response.status}).`)
     const declared = Number(response.headers.get("content-length") ?? 0)
     if (declared > MAX_UPLOAD_BYTES) throw new Error("El archivo no puede superar los 30 MB.")
