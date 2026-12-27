@@ -501,13 +501,25 @@ nombres, fotos o publicación. Para todo lo demás sigue el importador de Excel.
   vendida) y el colchón `STOCK_SYNC_SAFETY_BUFFER`. Una venta ya registrada en el
   ERP dentro de la ventana se resta dos veces: queda una unidad de menos hasta que
   pasa la ventana, nunca una de más.
+- **Reservas sin respaldo** (`src/lib/reservation-backing.ts`,
+  `rebalanceReservationBacking`): si el archivo trae menos unidades que las
+  apartadas por pedidos sin pagar (se vendieron en la tienda física), el faltante
+  queda en `OrderItem.unbackedQuantity`, empezando por los pedidos más nuevos. Al
+  liberar la reserva (vencida, rechazada o abandonada) solo vuelven a la venta las
+  unidades respaldadas; antes volvían todas y la web mostraba una talla fantasma
+  hasta el siguiente cargue (caso del pedido #AYL4TCG2, dic. 2026). Se recalcula
+  desde cero en cada cargue, también en las tallas cuyo stock no cambia, y lo hacen
+  igual el importador de Excel y la sincronización del ERP. Si se paga un pedido con
+  unidades sin respaldo, el faltante pasa a otra reserva de la misma talla; si no
+  hay ninguna, el pago se aprueba igual (nunca stock negativo) y queda un
+  `console.error` «revisar a mano». La respuesta trae `unbackedReservations`.
 - **Bloqueos (409, no se escribe nada):** `erp_owner` (el ERP gobierna el
   catálogo), `stale` (`generatedAt` más viejo que `STOCK_SYNC_MAX_AGE_MINUTES`) y
   `mass_zero` (más del 30 % de las tallas con stock, y al menos 25, quedarían
   en 0: casi siempre es un archivo incompleto; se fuerza con `force: true`).
 - **Respuesta:** `received`, `matched`, `updated`, `unchanged`, `wentToZero`,
   `backInStock`, `notFoundCount`/`notFound`, `notInFileCount`/`notInFile`,
-  `duplicatedSkus`, `heldBack` y `storesMirrored`. Con cambios, revalida
+  `duplicatedSkus`, `heldBack`, `unbackedReservations` y `storesMirrored`. Con cambios, revalida
   `/productos` y `/admin/productos`.
 
 ### Validación
