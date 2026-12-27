@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react"
 import { motion, AnimatePresence } from "motion/react"
 import { useCart } from "@/store"
 import { formatCOP } from "@/lib/shop-utils"
-import { PLACEHOLDER_IMAGE_URL } from "@/lib/product-image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 import { useGiftCardValidityMonths, useHomeDelivery } from "@/components/storefront/ShippingRatesProvider"
 import { getColorSwatchStyle } from "@/lib/colors"
 import AddiWidget from "@/components/product/AddiWidget"
@@ -207,10 +207,10 @@ export default function CartDrawer() {
                         {/* Image */}
                         <div className={`relative h-24 w-24 shrink-0 overflow-hidden rounded-[var(--store-radius-md)] ${THUMB_STAGE}`}>
                           <Image
-                            src={item.imageUrl || PLACEHOLDER_IMAGE_URL}
+                            src={productPhotoSrc(item.imageUrl)}
                             alt={item.name}
                             fill
-                            className="scale-[1.25] object-contain mix-blend-multiply"
+                            className={productPhotoClassName("thumb")}
                             sizes="96px"
                           />
                         </div>

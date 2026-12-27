@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react"
 import Image from "next/image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 import Link from "next/link"
 
 import { canUseNextImageOptimization } from "@/lib/image-optimization"
@@ -35,7 +36,7 @@ export default function RecentlyViewed({ config = {} }: { config?: Record<string
             <Link href={`/productos/${item.slug}`} className="group block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--store-action)]">
               <div className="relative aspect-square overflow-hidden rounded-xl border border-[var(--store-line)] bg-white">
                 {item.imageUrl ? (
-                  <Image src={item.imageUrl} alt={item.name} fill sizes="(min-width: 768px) 176px, 144px" unoptimized={!canUseNextImageOptimization(item.imageUrl)} className="object-contain p-2 transition-transform duration-300 group-hover:scale-105" />
+                  <Image src={productPhotoSrc(item.imageUrl)} alt={item.name} fill sizes="(min-width: 768px) 176px, 144px" unoptimized={!canUseNextImageOptimization(item.imageUrl)} className={`${productPhotoClassName("card")} transition-[scale] duration-300 group-hover:scale-[0.84]`} />
                 ) : null}
               </div>
               {item.brand && <p className="mt-2 font-barlow text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--store-muted)]">{item.brand}</p>}

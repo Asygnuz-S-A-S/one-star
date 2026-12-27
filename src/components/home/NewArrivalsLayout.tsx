@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react"
 import { useReducedMotion } from "motion/react"
 import type { ProductCardColorSummary } from "@/lib/product-card-colors"
 import { PLACEHOLDER_IMAGE_URL } from "@/lib/product-image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 import { stageVideoSources } from "@/lib/cloudinary-video"
 
 interface ProductItem {
@@ -90,10 +91,10 @@ function StageMedia({ product }: { product: ProductItem }) {
     <span className="absolute inset-0">
       <SafeImage
         key={product.id}
-        src={product.imageUrl}
+        src={productPhotoSrc(product.imageUrl)}
         alt={product.name}
         sizes="(max-width: 1024px) 92vw, 58vw"
-        className="object-contain p-[6%] mix-blend-multiply motion-safe:animate-[hero-copy-swap_500ms_cubic-bezier(.22,1,.36,1)]"
+        className={`${productPhotoClassName("gallery")} motion-safe:animate-[hero-copy-swap_500ms_cubic-bezier(.22,1,.36,1)]`}
       />
     </span>
   )
@@ -207,7 +208,7 @@ export default function NewArrivalsLayout({ title, subtitle, total, products, th
                 >
                   <span aria-hidden="true" className={`absolute inset-y-3 left-0 w-1 rounded-full transition-colors ${selected ? "bg-[#E31C23]" : "bg-transparent"}`} />
                   <span className={`relative h-20 w-20 shrink-0 overflow-hidden rounded-[var(--store-radius-md)] ${SURFACE}`}>
-                    <SafeImage src={product.imageUrl} alt="" sizes="80px" className="scale-[1.15] object-contain mix-blend-multiply" />
+                    <SafeImage src={productPhotoSrc(product.imageUrl)} alt="" sizes="80px" className={productPhotoClassName("thumb")} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className={`block font-barlow text-[11px] font-bold uppercase tracking-[0.18em] ${selected ? "text-[#E31C23]" : "text-[#1C1C1C]/45"}`}>
