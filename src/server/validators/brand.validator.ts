@@ -13,7 +13,7 @@ const optionalImageUrlSchema = z
     },
     {
       message:
-        "La URL de la imagen debe provenir de un dominio permitido (Cloudinary, Unsplash, Nike, Scene7) o ser una ruta interna.",
+        "La URL de la imagen debe provenir de un dominio permitido (Cloudinary, fotos de One Star en Cloudflare, Unsplash, Nike, Scene7) o ser una ruta interna.",
     }
   )
 

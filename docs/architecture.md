@@ -148,6 +148,7 @@ src/
   - El stock web (`Variant.stock` y `storeLocationId = null`) nunca se sobreescribe ni se suma con el stock de tiendas físicas.
   - Si una columna explícita de inventario por sede no corresponde a ninguna `StoreLocation` física existente, las filas procesables fallan la validación indicando la sede faltante (el importador Excel nunca crea sedes automáticamente).
 - **Exportar el catálogo actual (`GET /admin/productos/exportar`, `requireAdmin("inventory")`)**: botón "Descargar catálogo (.xlsx)" en la página de importar. Una fila por talla con SKU, nombre, marca, categoría, género, precios, talla, color, stock web, una columna `Stock <Sede>` por tienda física activa (en blanco si esa sede no tiene inventario cargado) y `Publicado`. Son los mismos encabezados que lee el importador: se edita y se vuelve a subir; reimportarlo sin cambios no modifica nada.
+- **Descargar fotos de producto (`GET /admin/productos/fotos?marca=<brandId>`, `requireAdmin("inventory")`)**: bloque "Fotos de producto" en la página de importar, con selector de marca (`getPhotoDownloadBrandsAction`) y botón "Descargar fotos (.zip)" (deshabilitado mientras cargan las marcas). Trae las fotos de los productos publicados (todas las marcas o una) en carpetas `Marca/<slug> - <nombre>/01.ext`, numeradas por `ProductImage.position` (la 01 es la principal); la extensión sale del `Content-Type` de la foto y los nombres quedan en ASCII. El ZIP se arma en el servidor y sale en streaming sin recomprimir (`product-photo-download.service.ts`, `fflate`), porque la CSP del admin no deja al navegador pedir las fotos a Cloudinary; pide 4 fotos por adelantado y, si quien descarga cancela, aborta las que están en curso. Seguridad y recursos: solo descarga URLs absolutas `https` de los hosts de `NEXT_IMAGE_REMOTE_PATTERNS`, sin puerto ni credenciales, validadas otra vez justo antes de cada `fetch`, sin seguir redirecciones, con 30 s por foto y tope de 15 MB contado mientras se lee (aunque no venga `Content-Length`). Máximo 2 ZIP a la vez por proceso (`PhotoZipBusyError` → 429); el cupo se libera siempre: al terminar, fallar o cancelar, si la persona se va (`request.signal`) o si nadie pide el siguiente pedazo en 60 s (`IDLE_TIMEOUT_MS`, cubre a quien nunca lee la respuesta o se detiene). `HEAD` responde 405 para que Next no lo atienda con el GET y arme un ZIP que nadie lee. 20 descargas por hora por persona (`consumePublicRateLimit`, bucket `admin-photo-zip` → 429, se descuenta solo cuando el ZIP sí sale; si el limitador falla, deja pasar). Las fotos que fallan o no se permiten quedan listadas en `fotos-que-no-se-pudieron-descargar.txt` dentro del ZIP (si ninguna se permite, el ZIP trae solo ese archivo). El nombre del archivo usa la fecha de Colombia. El botón es un enlace sin `download` para que un 429 o un 404 muestren el mensaje del servidor.
 - **Copiar stock web a las tiendas**: botón en la misma página (`copyWebStockToStoresAction`, `requireAdmin("inventory")`) y herramienta MCP `fijar_stock_tiendas` con `copiarStockWeb: true`. Deja en cada tienda física activa el `Variant.stock` de cada talla (todos los productos, también los no publicados, sin tarjetas de regalo). Nunca toca el stock web ni `Variant.stock`.
 
 #### Familias de productos por color
@@ -329,7 +330,7 @@ El sistema de roles administrativos (`SUPER_ADMIN` y `INVENTORY_OPERATOR`) sigue
 | # | Área | Opciones |
 |---|---|---|
 | P1 | **Pasarela de pago** | Resuelto: ePayco, Mercado Pago (Checkout Pro sobre la API de Orders) y Addi (cuotas). Cada una se enciende o apaga en Admin → Configuración → Pasarelas de pago (`StoreSettings.paymentEpaycoEnabled` / `paymentMercadoPagoEnabled` / `paymentAddiEnabled`, todas `true` por defecto; `payment-gateways.service.ts`). Apagada = no se ofrece en el checkout, no se muestra el widget de Addi y `start*PaymentAction` rechaza pagos nuevos; no afecta pagos hechos ni webhooks. El servicio no deja guardar sin al menos una pasarela encendida y con credenciales. Ver «Integración con Mercado Pago» |
-| P2 | **Carga de imágenes** | ✅ Cloudinary — `POST /api/upload` acepta multipart y retorna `secure_url` |
+| P2 | **Carga de imágenes** | ✅ Cloudflare (Worker `fotos-onestar` + R2, desde dic. 2026; antes Cloudinary) — `POST /api/upload` acepta multipart y retorna la URL pública |
 | P3 | **Email transaccional** | Resend vs SendGrid vs SMTP propio para confirmaciones de pedido |
 | P4 | **ERP concreto a conectar** | Arquitectura agnóstica ya construida. Definir qué ERP usar y activar su adaptador |
 | P5 | **WhatsApp Business** | Cloud API Meta vs Twilio; trigger en nuevo pedido |
@@ -501,13 +502,25 @@ nombres, fotos o publicación. Para todo lo demás sigue el importador de Excel.
   vendida) y el colchón `STOCK_SYNC_SAFETY_BUFFER`. Una venta ya registrada en el
   ERP dentro de la ventana se resta dos veces: queda una unidad de menos hasta que
   pasa la ventana, nunca una de más.
+- **Reservas sin respaldo** (`src/lib/reservation-backing.ts`,
+  `rebalanceReservationBacking`): si el archivo trae menos unidades que las
+  apartadas por pedidos sin pagar (se vendieron en la tienda física), el faltante
+  queda en `OrderItem.unbackedQuantity`, empezando por los pedidos más nuevos. Al
+  liberar la reserva (vencida, rechazada o abandonada) solo vuelven a la venta las
+  unidades respaldadas; antes volvían todas y la web mostraba una talla fantasma
+  hasta el siguiente cargue (caso del pedido #AYL4TCG2, dic. 2026). Se recalcula
+  desde cero en cada cargue, también en las tallas cuyo stock no cambia, y lo hacen
+  igual el importador de Excel y la sincronización del ERP. Si se paga un pedido con
+  unidades sin respaldo, el faltante pasa a otra reserva de la misma talla; si no
+  hay ninguna, el pago se aprueba igual (nunca stock negativo) y queda un
+  `console.error` «revisar a mano». La respuesta trae `unbackedReservations`.
 - **Bloqueos (409, no se escribe nada):** `erp_owner` (el ERP gobierna el
   catálogo), `stale` (`generatedAt` más viejo que `STOCK_SYNC_MAX_AGE_MINUTES`) y
   `mass_zero` (más del 30 % de las tallas con stock, y al menos 25, quedarían
   en 0: casi siempre es un archivo incompleto; se fuerza con `force: true`).
 - **Respuesta:** `received`, `matched`, `updated`, `unchanged`, `wentToZero`,
   `backInStock`, `notFoundCount`/`notFound`, `notInFileCount`/`notInFile`,
-  `duplicatedSkus`, `heldBack` y `storesMirrored`. Con cambios, revalida
+  `duplicatedSkus`, `heldBack`, `unbackedReservations` y `storesMirrored`. Con cambios, revalida
   `/productos` y `/admin/productos`.
 
 ### Validación
@@ -760,7 +773,15 @@ MERCADOPAGO_ACCESS_TOKEN=APP_USR-... # Access Token (solo servidor). Pruebas en 
 MERCADOPAGO_WEBHOOK_SECRET=...       # "Firma secreta" de Configuración de Webhooks (evento Order). Sin ella el webhook responde 503
 MERCADOPAGO_MAX_INSTALLMENTS=12      # Opcional: máximo de cuotas con tarjeta (1 a 36)
 
-# Cloudinary (carga de imágenes de productos — ver src/app/api/upload/route.ts)
+# Almacenamiento de fotos (src/server/storage — /api/upload, /api/mcp/upload, subir_imagen, PDF legales)
+# Desde dic. 2026 todo se sube al Worker `fotos-onestar` de Cloudflare (bucket R2 detrás):
+# PUT {FOTOS_BASE_URL}/u/{carpeta}/{nombre}.{ext} con "Authorization: Bearer {FOTOS_UPLOAD_SECRET}".
+# Las fotos JPG/PNG/AVIF/WebP se convierten a WebP (lado largo máx. 2400 px) con el sharp que trae Next;
+# GIF, video y PDF suben tal cual. Si STORAGE_PROVIDER no está y FOTOS_BASE_URL sí, se usa Cloudflare.
+STORAGE_PROVIDER=cloudflare      # "cloudflare" (recomendado) o "cloudinary" (cuenta deshabilitada, solo compatibilidad)
+FOTOS_BASE_URL=https://fotos-onestar.fotos-onestar.workers.dev  # Host del Worker (también en src/lib/store-photo-host.ts)
+FOTOS_UPLOAD_SECRET=...          # Mismo valor que el secreto UPLOAD_SECRET del Worker (solo servidor)
+# Cloudinary (solo compatibilidad; la cuenta ljyyhmry está deshabilitada y su API responde "disabled customer")
 CLOUDINARY_CLOUD_NAME=...        # Nombre del cloud (Dashboard > Settings)
 CLOUDINARY_API_KEY=...           # API Key
 CLOUDINARY_API_SECRET=...        # API Secret (solo servidor)

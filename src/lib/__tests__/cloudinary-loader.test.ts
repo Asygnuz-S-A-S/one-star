@@ -86,3 +86,14 @@ describe("withoutCutout", () => {
     expect(withoutCutout(src)).toBe(src)
   })
 })
+
+describe("fotos en Cloudflare", () => {
+  const cf = "https://fotos-onestar.fotos-onestar.workers.dev/u/productos/abc123def456.webp"
+
+  it("las funciones de Cloudinary dejan intactas las URLs de Cloudflare", () => {
+    expect(cloudinaryLoader({ src: cf, width: 640 })).toBe(cf)
+    expect(productCutoutUrl(cf)).toBe(cf)
+    expect(productFrameUrl(cf)).toBe(cf)
+    expect(withoutCutout(cf)).toBe(cf)
+  })
+})

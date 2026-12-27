@@ -83,7 +83,7 @@ export default function MediaFileManager({ initialAssets }: { initialAssets: Med
     const referenceWarning = info.data.referenceCount
       ? `\n\nAdvertencia: este archivo está referenciado en ${info.data.referenceCount} contenido(s). Esos contenidos seguirán apuntando a su URL.`
       : ""
-    if (!confirm(`¿Retirar este archivo de la biblioteca?\n\nEsto elimina solo su índice local; no borra el archivo remoto de Cloudinary.${referenceWarning}`)) return
+    if (!confirm(`¿Retirar este archivo de la biblioteca?\n\nEsto elimina solo su índice local; no borra el archivo del almacenamiento de fotos.${referenceWarning}`)) return
     try {
       const res = await deleteMediaAssetAction(id)
       if (res.success) {

@@ -105,6 +105,13 @@ describe("addProductPhotosByReference", () => {
     expect(repo.appendProductImagesRecord).not.toHaveBeenCalled()
   })
 
+  it("acepta fotos subidas al almacenamiento de Cloudflare", async () => {
+    repo.findProductsForPhotosByReferences.mockResolvedValue([product()])
+    const cf = "https://fotos-onestar.fotos-onestar.workers.dev/u/productos/abc123def456.webp"
+    await addProductPhotosByReference({ referencia: "VN000D3HY28", fotos: [cf], publicar: false })
+    expect(repo.appendProductImagesRecord).toHaveBeenCalledWith("p1", [expect.objectContaining({ url: cf })], false)
+  })
+
   it("falla claro si la referencia no existe o es ambigua", async () => {
     repo.findProductsForPhotosByReferences.mockResolvedValue([])
     await expect(addProductPhotosByReference({ referencia: "NOEXISTE", fotos: [FOTO(1)] })).rejects.toThrow(/No hay ningún producto/)

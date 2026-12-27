@@ -7,6 +7,7 @@ import {
   applyProductImportAction,
 } from "./actions"
 import { CatalogTools } from "./CatalogTools"
+import { PhotoDownload } from "./PhotoDownload"
 import type {
   ProductImportPreview,
   ProductImportApplyResult,
@@ -86,6 +87,8 @@ export default function ImportarProductosPage() {
       </p>
 
       <CatalogTools />
+
+      <PhotoDownload />
 
       <div className="mb-6 max-w-3xl rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
         <p className="mb-2 font-medium text-gray-900">Stock por sede (columnas opcionales)</p>

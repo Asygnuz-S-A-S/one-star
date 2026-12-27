@@ -66,6 +66,16 @@ export interface StockSyncPlan {
   heldBack: { reserved: number; recentWebSales: number; buffer: number }
   /** Tallas con stock antes de aplicar, entre las que cruzaron. */
   matchedWithStockBefore: number
+  /**
+   * Unidades apartadas por pedidos sin pagar que el archivo ya no respalda (se
+   * vendieron por fuera de la web). Si esos pedidos no se pagan, no vuelven a la venta.
+   */
+  unbackedReservations: number
+  /**
+   * Existencias del archivo por variante que cruzó, antes de restar lo apartado.
+   * Sirve para recalcular el respaldo de las reservas; no se devuelve en la respuesta.
+   */
+  fileStockByVariant: Map<string, number>
 }
 
 export interface StockSyncPlanInput {
@@ -152,10 +162,15 @@ export function planStockSync(input: StockSyncPlanInput): StockSyncPlan {
   let wentToZero = 0
   let backInStock = 0
   let matchedWithStockBefore = 0
+  let unbackedReservations = 0
+  const fileStockById = new Map<string, number>()
 
   for (const { variant, stock: fileStock } of fileStockByVariant.values()) {
+    fileStockById.set(variant.id, fileStock)
     let remaining = fileStock
-    const takeReserved = Math.min(remaining, Math.max(0, input.reserved?.get(variant.id) ?? 0))
+    const reservedUnits = Math.max(0, input.reserved?.get(variant.id) ?? 0)
+    const takeReserved = Math.min(remaining, reservedUnits)
+    unbackedReservations += reservedUnits - takeReserved
     remaining -= takeReserved
     const takeSales = Math.min(remaining, Math.max(0, input.recentWebSales?.get(variant.id) ?? 0))
     remaining -= takeSales
@@ -199,6 +214,8 @@ export function planStockSync(input: StockSyncPlanInput): StockSyncPlan {
     notInFile: notInFile.slice(0, STOCK_SYNC_SAMPLE_SIZE),
     heldBack,
     matchedWithStockBefore,
+    unbackedReservations,
+    fileStockByVariant: fileStockById,
   }
 }
 

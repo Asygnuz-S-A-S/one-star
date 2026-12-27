@@ -1,7 +1,7 @@
 import "server-only"
 
 import { isMassZeroDrop, planStockSync, type StockSyncPlan } from "@/lib/stock-sync"
-import { getReservedQuantities } from "@/server/repositories/order.repository"
+import { getReservedQuantities, rebalanceReservationBacking } from "@/server/repositories/order.repository"
 import {
   applyVariantStocks,
   findVariantsForStockSync,
@@ -18,7 +18,7 @@ export const DEFAULT_STOCK_SYNC_WEB_SALES_WINDOW_HOURS = 24
 
 export type StockSyncBlockReason = "erp_owner" | "stale" | "mass_zero"
 
-type StockSyncStats = Omit<StockSyncPlan, "updates"> & { updated: number }
+type StockSyncStats = Omit<StockSyncPlan, "updates" | "fileStockByVariant"> & { updated: number }
 
 export type StockSyncResult =
   | ({ ok: true; dryRun: boolean; storesMirrored: number } & StockSyncStats)
@@ -42,7 +42,8 @@ export function getStockSyncSettings(env: NodeJS.ProcessEnv = process.env) {
 }
 
 function toStats(plan: StockSyncPlan): StockSyncStats {
-  const { updates, ...rest } = plan
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- el mapa por variante no va en la respuesta
+  const { updates, fileStockByVariant, ...rest } = plan
   return { ...rest, updated: updates.length }
 }
 
@@ -107,6 +108,11 @@ export async function syncStockFromFile(request: StockSyncRequest, now: Date = n
     plan.updates.map((u) => ({ variantId: u.variantId, stock: u.stockAfter, warehouseStock: u.warehouseStock }))
   )
 
+  // Lo apartado que el archivo ya no respalda (se vendió por fuera de la web) no
+  // vuelve a la venta si ese pedido no se paga. Corre también en las tallas que no
+  // cambiaron: una reserva de la última unidad deja el stock en 0 antes y después.
+  const unbackedReservations = await rebalanceReservationBacking(plan.fileStockByVariant)
+
   // Opcional: las tiendas físicas siguen al stock web para «recoger en tienda».
   let storesMirrored = 0
   if (request.mirrorStores && plan.updates.length > 0) {
@@ -120,5 +126,5 @@ export async function syncStockFromFile(request: StockSyncRequest, now: Date = n
     }
   }
 
-  return { ok: true, dryRun: false, storesMirrored, ...stats }
+  return { ok: true, dryRun: false, storesMirrored, ...stats, unbackedReservations }
 }

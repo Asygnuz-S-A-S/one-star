@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}))
 const mocks = vi.hoisted(() => ({
   isErpCatalogOwner: vi.fn(),
   getReservedQuantities: vi.fn(),
+  rebalanceReservationBacking: vi.fn(),
   findVariantsForStockSync: vi.fn(),
   getPaidQuantitiesSince: vi.fn(),
   applyVariantStocks: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("@/server/services/catalog-source.service", () => ({
 }))
 vi.mock("@/server/repositories/order.repository", () => ({
   getReservedQuantities: mocks.getReservedQuantities,
+  rebalanceReservationBacking: mocks.rebalanceReservationBacking,
 }))
 vi.mock("@/server/repositories/stock-sync.repository", () => ({
   findVariantsForStockSync: mocks.findVariantsForStockSync,
@@ -49,6 +51,7 @@ describe("stock-sync.service", () => {
       { id: "v2", sku: "A_39", stock: 2 },
     ])
     mocks.applyVariantStocks.mockResolvedValue(1)
+    mocks.rebalanceReservationBacking.mockResolvedValue(0)
     mocks.findActivePhysicalStoreIds.mockResolvedValue(["t1", "t2"])
     mocks.copyWebStockToStores.mockResolvedValue({ updated: 2, created: 0 })
   })
@@ -146,6 +149,51 @@ describe("stock-sync.service", () => {
     // La bodega web conserva la unidad apartada; lo vendible no.
     expect(mocks.applyVariantStocks).toHaveBeenCalledWith([{ variantId: "v1", stock: 2, warehouseStock: 3 }])
     expect(result).toMatchObject({ ok: true, heldBack: { reserved: 1, recentWebSales: 2, buffer: 0 } })
+  })
+
+  it("caso #AYL4TCG2: la talla apartada que el archivo trae en 0 queda sin respaldo aunque su stock no cambie", async () => {
+    // La reserva ya bajó la talla a 0; Mekano dice que la última unidad se vendió en tienda.
+    mocks.findVariantsForStockSync.mockResolvedValue([{ id: "v85", sku: "1176650-VWY_8.5", stock: 0 }])
+    mocks.getReservedQuantities.mockResolvedValue(new Map([["v85", 1]]))
+    mocks.rebalanceReservationBacking.mockResolvedValue(1)
+
+    const result = await syncStockFromFile({ items: [{ sku: "1176650-VWY_8.5", stock: 0 }] }, NOW)
+
+    // El stock no cambia (0 → 0), pero el respaldo se recalcula igual.
+    expect(mocks.applyVariantStocks).toHaveBeenCalledWith([])
+    expect(mocks.rebalanceReservationBacking).toHaveBeenCalledWith(new Map([["v85", 0]]))
+    expect(result).toMatchObject({ ok: true, updated: 0, unchanged: 1, unbackedReservations: 1 })
+    // El mapa interno por variante no sale en la respuesta.
+    expect(result).not.toHaveProperty("fileStockByVariant")
+  })
+
+  it("pasa al recálculo las existencias del archivo antes de restar lo apartado", async () => {
+    mocks.getReservedQuantities.mockResolvedValue(new Map([["v1", 1]]))
+
+    const result = await syncStockFromFile({ items: [{ sku: "A_38", stock: 1 }, { sku: "A_39", stock: 4 }] }, NOW)
+
+    expect(mocks.rebalanceReservationBacking).toHaveBeenCalledWith(
+      new Map([
+        ["v1", 1],
+        ["v2", 4],
+      ])
+    )
+    expect(result).toMatchObject({ ok: true, unbackedReservations: 0 })
+  })
+
+  it("en simulación informa las reservas sin respaldo y no recalcula nada", async () => {
+    mocks.getReservedQuantities.mockResolvedValue(new Map([["v1", 2]]))
+
+    const result = await syncStockFromFile({ items: [{ sku: "A_38", stock: 1 }], dryRun: true }, NOW)
+
+    expect(result).toMatchObject({ ok: true, dryRun: true, unbackedReservations: 1 })
+    expect(mocks.rebalanceReservationBacking).not.toHaveBeenCalled()
+  })
+
+  it("si el archivo se bloquea no recalcula el respaldo", async () => {
+    mocks.isErpCatalogOwner.mockResolvedValue(true)
+    await syncStockFromFile({ items: [{ sku: "A_38", stock: 0 }] }, NOW)
+    expect(mocks.rebalanceReservationBacking).not.toHaveBeenCalled()
   })
 
   it("con la ventana en 0 no consulta las ventas web", async () => {

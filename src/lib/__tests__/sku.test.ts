@@ -1,5 +1,5 @@
 import { describe, test, it, expect } from "vitest"
-import { parseSku, DEFAULT_SIZE, getDisplaySku } from "../sku"
+import { parseSku, DEFAULT_SIZE, getDisplaySku, converseStoreBaseSku, replaceSkuBase } from "../sku"
 
 describe("parseSku", () => {
   describe("formato MODELO-COLOR_TALLA (catálogo de calzado)", () => {
@@ -71,5 +71,34 @@ describe("getDisplaySku", () => {
   it("usa la primera variante si el color no coincide y devuelve null sin variantes", () => {
     expect(getDisplaySku(variants, "Rojo", null)).toBe("VN000E89YS5")
     expect(getDisplaySku([], "Negro", null)).toBeNull()
+  })
+})
+
+describe("converseStoreBaseSku", () => {
+  it("a una referencia Converse de Mekano le agrega la C de la tienda", () => {
+    expect(converseStoreBaseSku("1J793", "Converse")).toBe("1J793C")
+    expect(converseStoreBaseSku(" A17859 ", "CONVERSE")).toBe("A17859C")
+  })
+
+  it("no cambia referencias que ya terminan en C", () => {
+    expect(converseStoreBaseSku("1J793C", "Converse")).toBeNull()
+    expect(converseStoreBaseSku("a17859c", "Converse")).toBeNull()
+  })
+
+  it("no aplica a otras marcas ni a referencias vacías", () => {
+    expect(converseStoreBaseSku("221121NVY", "Skechers")).toBeNull()
+    expect(converseStoreBaseSku("", "Converse")).toBeNull()
+    expect(converseStoreBaseSku("1J793", null)).toBeNull()
+  })
+})
+
+describe("replaceSkuBase", () => {
+  it("cambia la referencia y conserva la talla", () => {
+    expect(replaceSkuBase("1J793_9", "1J793", "1J793C")).toBe("1J793C_9")
+    expect(replaceSkuBase("1J793", "1J793", "1J793C")).toBe("1J793C")
+  })
+
+  it("deja igual un SKU que no empieza por esa referencia", () => {
+    expect(replaceSkuBase("M9160_9", "1J793", "1J793C")).toBe("M9160_9")
   })
 })

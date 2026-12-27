@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic"
 
 /**
  * Sube un archivo local con el token del conector: `curl -F file=@foto.jpg`.
- * Reusa /api/upload (mismas validaciones, Cloudinary y MediaAsset) como el admin del token.
+ * Reusa /api/upload (mismas validaciones, almacenamiento de fotos y MediaAsset) como el admin del token.
  */
 export async function POST(request: NextRequest) {
   const auth = await authorizeMcpRequest(request)
