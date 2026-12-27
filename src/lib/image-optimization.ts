@@ -4,6 +4,8 @@ export const NEXT_IMAGE_REMOTE_PATTERNS: Array<{
 }> = [
   { protocol: "https", hostname: "images.unsplash.com" },
   { protocol: "https", hostname: "res.cloudinary.com" },
+  // Fotos de producto y banners en Cloudflare (desde dic. 2026, cuando se deshabilitó Cloudinary).
+  { protocol: "https", hostname: "fotos-onestar.fotos-onestar.workers.dev" },
   { protocol: "https", hostname: "nb.scene7.com" },
   { protocol: "https", hostname: "static.nike.com" },
 ]
