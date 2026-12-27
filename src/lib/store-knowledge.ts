@@ -1,4 +1,9 @@
-import { DEFAULT_SHIPPING_RATES, type ShippingRates } from "./shipping"
+import {
+  DEFAULT_SHIPPING_METHOD_SWITCHES,
+  DEFAULT_SHIPPING_RATES,
+  type ShippingMethodSwitches,
+  type ShippingRates,
+} from "./shipping"
 
 /**
  * Base de conocimiento de One Star para el chat de ventas de la web.
@@ -56,14 +61,19 @@ export function buildStoreKnowledge(
   delivery: { min: number; max: number } = { min: 3, max: 5 },
   contact: StoreContact = STORE_CONTACT_FALLBACK,
   payments: StorePaymentMethods = ALL_PAYMENT_METHODS,
+  shippingMethods: ShippingMethodSwitches = DEFAULT_SHIPPING_METHOD_SWITCHES,
 ): string {
   const whatsapp = contact.whatsapp?.trim() || null
   const writeTo = whatsapp ? `al correo ${contact.email} o al WhatsApp ${whatsapp}` : `al correo ${contact.email}`
   return `ENVÍOS
 - Transportadora: Envía es el aliado logístico de One Star.
 - Cobertura: nacional en la mayoría de municipios de primera y segunda categoría. En municipios de tercera categoría en adelante, el costo y la cobertura pueden variar: el valor exacto se ve en el checkout con la dirección.
-- Envío estándar: ${cop(rates.standardCost)}. Es gratis en compras desde ${cop(rates.freeThreshold)}.
-- Envío express: ${cop(rates.expressCost)}.
+${shippingMethods.standard
+    ? `- Envío estándar: ${cop(rates.standardCost)}. Es gratis en compras desde ${cop(rates.freeThreshold)}.`
+    : "- Envío estándar: por ahora no está disponible. No lo ofrezcas ni prometas envío gratis."}
+${shippingMethods.express
+    ? `- Envío express: ${cop(rates.expressCost)}.`
+    : "- Envío express: por ahora no está disponible. No lo ofrezcas."}
 - Tiempo de entrega estimado: ${delivery.min} a ${delivery.max} días hábiles, contados desde la confirmación del pago. El costo y el tiempo exactos se muestran en el checkout antes de pagar.
 - Las tarjetas de regalo son digitales y no tienen envío.
 

@@ -113,6 +113,20 @@ it("renders Web, tablet and mobile campaign art direction without breaking the e
   expect(html).toContain("Ver lanzamientos")
 })
 
+it("con fotos fuera de Cloudinary cada pantalla sigue recibiendo su versión", () => {
+  const base = "https://fotos.example.com/b/"
+  const html = renderToStaticMarkup(<EditorialCampaignHero campaign={{
+    ...campaign,
+    desktopMedia: { src: `${base}desktop.webp`, alt: "Campaña web" },
+    tabletMedia: { src: `${base}tablet.webp`, alt: "Campaña tablet" },
+    mobileMedia: { src: `${base}movil.webp`, alt: "Campaña móvil" },
+  }} />)
+
+  expect(html).toContain(`<source media="(min-width: 1024px)" srcSet="${base}desktop.webp"/>`)
+  expect(html).toContain(`<source media="(min-width: 641px)" srcSet="${base}tablet.webp"/>`)
+  expect(html).toContain(`src="${base}movil.webp"`)
+})
+
 it("uses the existing desktop asset as the fallback for a legacy single-media campaign", () => {
   const html = renderToStaticMarkup(<EditorialCampaignHero campaign={{
     ...campaign,

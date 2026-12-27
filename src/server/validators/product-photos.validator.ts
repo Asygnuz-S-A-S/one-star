@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { CLOUDFLARE_PHOTOS_HOST, isStorePhotoUrl } from "@/lib/store-photo-host"
 
 /** Referencia de producto: el SKU base, que también es el slug del producto (p. ej. VN000D3HY28). */
 export const productReferenceSchema = z
@@ -8,26 +9,25 @@ export const productReferenceSchema = z
   .max(60)
   .regex(/^[A-Za-z0-9._-]+$/, "La referencia solo admite letras, números, punto, guion y guion bajo.")
 
-function isSafeHttpsUrl(value: string, expectedHost?: string): boolean {
+function isSafeHttpsUrl(value: string): boolean {
   try {
     const parsed = new URL(value)
     if (parsed.protocol !== "https:") return false
     if (parsed.username || parsed.password) return false
-    if (expectedHost && parsed.hostname !== expectedHost) return false
     return true
   } catch {
     return false
   }
 }
 
-/** Solo fotos que ya están en la biblioteca de la tienda (Cloudinary), nunca enlaces de terceros. */
+/** Solo fotos que ya están en la biblioteca de la tienda (Cloudinary o Cloudflare), nunca enlaces de terceros. */
 const storePhotoUrlSchema = z
   .string()
   .trim()
   .url()
   .refine(
-    (value) => isSafeHttpsUrl(value, "res.cloudinary.com"),
-    "Solo se aceptan fotos ya subidas a la biblioteca de la tienda (https://res.cloudinary.com/…)."
+    (value) => isStorePhotoUrl(value),
+    `Solo se aceptan fotos ya subidas a la biblioteca de la tienda (https://${CLOUDFLARE_PHOTOS_HOST}/… o https://res.cloudinary.com/…).`
   )
 
 export const AddProductPhotosInputSchema = z.object({

@@ -22,6 +22,15 @@ describe("DeliveryOptions", () => {
     expect(renderToStaticMarkup(<DeliveryOptions {...base} price={100_000} />)).toContain("Gratis desde $")
   })
 
+  it("con el envío estándar apagado no promete envío gratis", () => {
+    // Sin tiendas para recoger, porque retirar en tienda sí es gratis.
+    const html = renderToStaticMarkup(
+      <DeliveryOptions {...base} freeThreshold={null} delivery={{ min: 1, max: 2 }} pickupStores={[]} />
+    )
+    expect(html).toContain("Llega en 1 a 2 días hábiles")
+    expect(html).not.toMatch(/[Gg]ratis/)
+  })
+
   it("ofrece retirar en tienda solo si hay tiendas para recoger", () => {
     expect(renderToStaticMarkup(<DeliveryOptions {...base} />)).toContain("One Star Fundadores")
     expect(renderToStaticMarkup(<DeliveryOptions {...base} pickupStores={[]} />)).not.toContain("Retira en tienda")

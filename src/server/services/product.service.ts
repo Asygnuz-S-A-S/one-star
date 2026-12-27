@@ -1,5 +1,6 @@
 import "server-only"
 import { searchTerms } from "@/lib/search-terms"
+import { slugify } from "@/lib/utils"
 import { getCatalogRules } from "./store-settings.service"
 import { serializeDecimals, type WithPlainDecimals } from "@/lib/serialize-decimals"
 import {
@@ -382,6 +383,21 @@ function mapToDTO(raw: RawProduct): ProductDTO {
   }
 }
 
+/**
+ * Filtro por nombre de marca (?marca= de la tienda y `brand` del asistente de WhatsApp).
+ * Antes era "contiene": "On" coincidía con "CONverse" y el asistente creía que no había On.
+ * Ahora: nombre exacto o slug; con 4 letras o más también vale el inicio del nombre ("New Bal").
+ */
+function brandNameFilter(marca: string): Prisma.BrandWhereInput {
+  const name = marca.trim()
+  const options: Prisma.BrandWhereInput[] = [
+    { name: { equals: name, mode: "insensitive" } },
+    { slug: slugify(name) },
+  ]
+  if (name.length >= 4) options.push({ name: { startsWith: name, mode: "insensitive" } })
+  return { OR: options }
+}
+
 function buildPrismaWhere(
   filter: AppProductFilter
 ): Prisma.ProductWhereInput {
@@ -411,7 +427,7 @@ function buildPrismaWhere(
     where.gender = { in: genders as Gender[] }
   }
 
-  if (filter.marca) where.brand = { is: { name: { contains: filter.marca, mode: "insensitive" } } }
+  if (filter.marca) where.brand = { is: brandNameFilter(filter.marca) }
 
   const hasMin = filter.precio_min && !isNaN(Number(filter.precio_min))
   const hasMax = filter.precio_max && !isNaN(Number(filter.precio_max))

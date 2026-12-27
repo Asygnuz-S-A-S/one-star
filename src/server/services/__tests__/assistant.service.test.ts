@@ -184,6 +184,56 @@ describe("assistant.service", () => {
       expect(result.note).toBeUndefined()
     })
 
+    it("si no hay nada en la talla pedida busca sin talla y lo avisa", async () => {
+      type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+      const vacio = { products: [], total: 0 } as unknown as GetProductsResult
+      const nb740 = {
+        products: [{
+          id: "p-740", slug: "U7406Y8", name: "TENIS NEW BALANCE 740 UNISEX GRIS", brandName: "New Balance", brand: "New Balance",
+          basePrice: 579900, isOnSale: false, salePrice: null, gender: "UNISEX", category: { id: "c", name: "Lifestyle", slug: "lifestyle" },
+          images: [], colorSiblings: [],
+          variants: [
+            { id: "v7", sku: "U7406Y8_7", size: "7", color: "Gris", stock: 2 },
+            { id: "v9", sku: "U7406Y8_9", size: "9", color: "Gris", stock: 1 },
+          ],
+        }],
+        total: 1,
+      } as unknown as GetProductsResult
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValueOnce(vacio)
+        .mockResolvedValueOnce(nb740)
+
+      const result = await searchAssistantProducts(
+        { q: "740", brand: "New Balance", gender: "mujer", size: "4", limit: 5 },
+        "https://tiendaonestar.com"
+      )
+
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(spy.mock.calls[0][0]).toMatchObject({ q: "740", talla: "4", genero: "mujer" })
+      expect(spy.mock.calls[1][0].talla).toBeUndefined()
+      expect(spy.mock.calls[1][0]).toMatchObject({ q: "740", genero: "mujer", marca: "New Balance" })
+      expect(result.total).toBe(1)
+      expect(result.sizeNotAvailable).toBe("4")
+      expect(result.products[0].sizesAvailable).toEqual(["7", "9"])
+      expect(result.note).toContain("talla 4")
+      expect(result.relaxedQuery).toBeUndefined()
+    })
+
+    it("no avisa talla agotada si tampoco hay sin talla", async () => {
+      type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValue({ products: [], total: 0 } as unknown as GetProductsResult)
+
+      const result = await searchAssistantProducts({ q: "990", size: "4", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(result.total).toBe(0)
+      expect(result.sizeNotAvailable).toBeUndefined()
+      expect(result.note).toBeUndefined()
+    })
+
     it("con onSale filtra solo productos en oferta", async () => {
       const spy = vi
         .spyOn(productService, "getProducts")

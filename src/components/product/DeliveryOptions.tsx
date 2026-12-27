@@ -14,7 +14,8 @@ export interface PickupStoreOption {
 
 interface DeliveryOptionsProps {
   price: number
-  freeThreshold: number
+  /** Umbral de envío gratis; null si el envío estándar está apagado (no se promete envío gratis). */
+  freeThreshold: number | null
   delivery: { min: number; max: number; pickupMin?: number | null; pickupMax?: number | null }
   /** Tiendas activas donde se puede recoger (Admin → Tiendas). Sin tiendas no se ofrece. */
   pickupStores: PickupStoreOption[]
@@ -71,7 +72,7 @@ export default function DeliveryOptions({
   availableInStores,
   storeStockText,
 }: DeliveryOptionsProps) {
-  const freeShipping = price >= freeThreshold
+  const freeShipping = freeThreshold !== null && price >= freeThreshold
   const days = delivery.min === delivery.max ? `${delivery.min}` : `${delivery.min} a ${delivery.max}`
 
   return (
@@ -79,14 +80,22 @@ export default function DeliveryOptions({
       <Row
         icon={<svg {...icon}><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></svg>}
         title="Despacho a domicilio"
-        summary={`Llega en ${days} días hábiles · ${freeShipping ? "Envío gratis" : `Gratis desde ${formatCOP(freeThreshold)}`}`}
+        summary={
+          freeThreshold === null
+            ? `Llega en ${days} días hábiles`
+            : `Llega en ${days} días hábiles · ${freeShipping ? "Envío gratis" : `Gratis desde ${formatCOP(freeThreshold)}`}`
+        }
       >
         <p className="font-montserrat text-xs text-[#4A4A4A] dark:text-gray-300">
           Enviamos con Envía a toda Colombia. Cuando sale tu pedido te llega la guía por correo y puedes seguirlo en{" "}
           <Link href="/rastrear-pedido" className="font-semibold underline underline-offset-2">Rastrear mi pedido</Link>.
         </p>
         <p className="mt-2 font-montserrat text-[11px] text-[#4A4A4A] dark:text-gray-400">
-          {freeShipping ? "Este producto tiene envío gratis." : `Envío gratis en compras desde ${formatCOP(freeThreshold)}.`}{" "}
+          {freeThreshold === null
+            ? ""
+            : freeShipping
+              ? "Este producto tiene envío gratis. "
+              : `Envío gratis en compras desde ${formatCOP(freeThreshold)}. `}
           <Link href="/envios-y-devoluciones" className="font-semibold underline underline-offset-2">Envíos y devoluciones</Link>
         </p>
       </Row>

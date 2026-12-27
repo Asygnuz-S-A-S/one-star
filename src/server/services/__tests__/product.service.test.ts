@@ -119,6 +119,33 @@ describe("getProducts", () => {
     variants: [{ stock: 10 }],
   })
 
+  it("filtra la marca \"On\" por nombre exacto o slug, sin coincidir con Converse", async () => {
+    await getProducts({ marca: "On" }, 5)
+    const where = mockFindCatalogCandidates.mock.calls[0][0] as { brand?: unknown }
+    expect(where.brand).toEqual({
+      is: {
+        OR: [
+          { name: { equals: "On", mode: "insensitive" } },
+          { slug: "on" },
+        ],
+      },
+    })
+  })
+
+  it("con 4 letras o más la marca también acepta el inicio del nombre", async () => {
+    await getProducts({ marca: "New Balance" }, 5)
+    const where = mockFindCatalogCandidates.mock.calls[0][0] as { brand?: unknown }
+    expect(where.brand).toEqual({
+      is: {
+        OR: [
+          { name: { equals: "New Balance", mode: "insensitive" } },
+          { slug: "new-balance" },
+          { name: { startsWith: "New Balance", mode: "insensitive" } },
+        ],
+      },
+    })
+  })
+
   it("retorna productos y total correctamente", async () => {
     mockFindCatalogCandidates.mockResolvedValue([makeCandidate("prod-1")])
     mockFindProductsByIds.mockResolvedValue([rawProduct] as never)

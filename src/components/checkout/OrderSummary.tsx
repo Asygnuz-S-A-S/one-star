@@ -5,7 +5,7 @@ import Image from "next/image"
 import { useCart } from "@/store"
 import { formatCOP } from "@/lib/shop-utils"
 import { validateCouponAction } from "@/server/actions/coupon.actions"
-import { PLACEHOLDER_IMAGE_URL } from "@/lib/product-image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 
 export interface AppliedCoupon {
   code: string
@@ -94,11 +94,11 @@ export default function OrderSummary({ shippingCost, appliedCoupon, onCouponChan
                 <div className="relative flex-shrink-0">
                   <div className="h-16 w-16 overflow-hidden rounded-[var(--store-radius-md)] bg-[radial-gradient(ellipse_at_50%_45%,#ffffff_0%,#f7f7f5_55%,#ececea_100%)]">
                     <Image
-                      src={item.imageUrl || PLACEHOLDER_IMAGE_URL}
+                      src={productPhotoSrc(item.imageUrl)}
                       alt={item.name}
                       width={64}
                       height={64}
-                      className="h-full w-full scale-[1.25] object-contain mix-blend-multiply"
+                      className={`h-full w-full ${productPhotoClassName("thumb")}`}
                     />
                   </div>
                   <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#1C1C1C] px-1 font-montserrat text-[11px] font-semibold text-white">

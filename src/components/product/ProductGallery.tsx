@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useEffect } from "react"
 import Image from "next/image"
 import type { ProductImage } from "@/types/shop"
 import { PLACEHOLDER_IMAGE_URL } from "@/lib/product-image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 
 interface ProductGalleryProps {
   images: ProductImage[]
@@ -124,10 +125,11 @@ export default function ProductGallery({ images, videoUrl }: ProductGalleryProps
                 aria-label={img.alt || `Foto ${idx + 1}`}
               >
                 <Image
-                  src={img.url}
+                  src={productPhotoSrc(img.url)}
                   alt=""
                   fill
-                  className="object-contain object-center scale-[1.35] mix-blend-multiply"
+                  // Mismo encuadre que el resto de la tienda: escala menor a 1, nunca se corta.
+                  className={productPhotoClassName("thumb")}
                   sizes="72px"
                 />
                 <span aria-hidden="true" className={`absolute bottom-1 left-1/2 h-0.5 -translate-x-1/2 rounded-full bg-store-action transition-[width] duration-200 ${active ? "w-6" : "w-0"}`} />
@@ -182,11 +184,13 @@ export default function ProductGallery({ images, videoUrl }: ProductGalleryProps
               {images.map((img, idx) => (
                 <Image
                   key={img.id}
-                  src={img.url}
+                  src={productPhotoSrc(img.url)}
                   alt={img.alt || `Vista ${idx + 1}`}
                   fill
                   priority={idx === 0}
-                  className={`object-contain object-center scale-105 mix-blend-multiply dark:mix-blend-normal ${
+                  // Las fotos vienen recortadas al ras del producto: con escala menor a 1 todas quedan
+                  // completas y del mismo tamaño (antes `scale-105` cortaba punta y talón).
+                  className={`${productPhotoClassName("gallery")} ${
                     idx === visibleIndex ? "opacity-100 motion-safe:animate-[card-frame-in_320ms_cubic-bezier(.22,1,.36,1)]" : "opacity-0"
                   }`}
                   sizes="(max-width: 1024px) 100vw, 55vw"

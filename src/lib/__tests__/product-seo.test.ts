@@ -133,6 +133,12 @@ describe("JSON-LD", () => {
     expect(node.offers.shippingDetails.shippingRate.value).toBe(0)
   })
 
+  it("con el envío estándar apagado declara la tarifa del express, sin envío gratis", () => {
+    const express = buildProductJsonLd(product, { ...ctx, quotedShipping: "express" })
+    const n = (express["@graph"] as Node[])[0]
+    expect(n.offers.shippingDetails.shippingRate.value).toBe(25_000)
+  })
+
   it("solo anota colores reales y el SKU de la primera variante", () => {
     expect(node.color).toBe("Negro")
     expect(node.sku).toBe("NK-1-40")

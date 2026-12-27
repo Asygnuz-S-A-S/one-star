@@ -19,6 +19,12 @@ describe("getConversionSignals", () => {
     expect(signals[1].text).toMatch(/3 a 5 días hábiles/)
   })
 
+  it("con el envío estándar apagado (umbral null) no promete envío gratis", () => {
+    const signals = getConversionSignals({ ...base, freeThreshold: null })
+
+    expect(signals.map((s) => s.kind)).toEqual(["delivery"])
+  })
+
   it("bajo el umbral dice cuánto falta para el envío gratis", () => {
     const [shipping] = getConversionSignals({ ...base, price: 150_000 })
 

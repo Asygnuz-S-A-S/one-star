@@ -61,4 +61,11 @@ describe("STORE_KNOWLEDGE", () => {
     expect(STORE_KNOWLEDGE).toContain("/rastrear-pedido")
     expect(STORE_KNOWLEDGE).toMatch(/nunca inventes un estado/i)
   })
+
+  it("con el express apagado no lo ofrece ni dice su precio", () => {
+    const text = buildStoreKnowledge(undefined, undefined, undefined, undefined, { standard: true, express: false })
+    expect(text).not.toContain(`Envío express: ${cop(EXPRESS_SHIPPING_COST)}`)
+    expect(text).toContain("Envío express: por ahora no está disponible")
+    expect(text).toContain(`Envío estándar: ${cop(STANDARD_SHIPPING_COST)}`)
+  })
 })

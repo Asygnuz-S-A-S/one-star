@@ -21,6 +21,8 @@ export interface StoreSettingsPatch {
   freeShippingThreshold?: number
   standardShippingCost?: number
   expressShippingCost?: number
+  shippingStandardEnabled?: boolean
+  shippingExpressEnabled?: boolean
   legalName?: string | null
   taxId?: string | null
   legalAddress?: string | null
@@ -96,6 +98,21 @@ export async function getPaymentGatewaySwitchesRecord(): Promise<{
     paymentEpaycoEnabled: row?.paymentEpaycoEnabled ?? true,
     paymentMercadoPagoEnabled: row?.paymentMercadoPagoEnabled ?? true,
     paymentAddiEnabled: row?.paymentAddiEnabled ?? true,
+  }
+}
+
+/** Interruptores de los envíos a domicilio (los dos encendidos si aún no existe fila). */
+export async function getShippingMethodSwitchesRecord(): Promise<{
+  shippingStandardEnabled: boolean
+  shippingExpressEnabled: boolean
+}> {
+  const row = await prisma.storeSettings.findUnique({
+    where: { id: STORE_SETTINGS_ID },
+    select: { shippingStandardEnabled: true, shippingExpressEnabled: true },
+  })
+  return {
+    shippingStandardEnabled: row?.shippingStandardEnabled ?? true,
+    shippingExpressEnabled: row?.shippingExpressEnabled ?? true,
   }
 }
 

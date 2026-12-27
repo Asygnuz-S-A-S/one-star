@@ -42,9 +42,17 @@ NEXT_PUBLIC_APP_URL
 NEXT_PUBLIC_EPAYCO_PUBLIC_KEY, NEXT_PUBLIC_EPAYCO_TEST
 EPAYCO_PRIVATE_KEY, EPAYCO_CUSTOMER_ID
 SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN
-CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
 RESEND_API_KEY, EMAIL_FROM
 CRON_SECRET
+```
+
+Fotos (Cloudinary se deshabilitó en dic. 2026; las subidas van al Worker `fotos-onestar` de Cloudflare):
+
+```bash
+STORAGE_PROVIDER=cloudflare
+FOTOS_BASE_URL=https://fotos-onestar.fotos-onestar.workers.dev
+FOTOS_UPLOAD_SECRET=   # el mismo valor del secreto UPLOAD_SECRET del Worker; sin él, el admin no puede subir fotos
+# CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET ya no son obligatorias
 ```
 
 Opcionales (vacías = la función queda deshabilitada). Las claves van solo en el `.env`

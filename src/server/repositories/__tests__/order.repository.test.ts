@@ -10,6 +10,8 @@ const {
   variantUpdateMany,
   levelFindMany,
   levelUpdate,
+  itemFindMany,
+  itemUpdate,
   transaction,
 } = vi.hoisted(() => ({
   orderFindUnique: vi.fn(),
@@ -19,6 +21,8 @@ const {
   variantUpdateMany: vi.fn(),
   levelFindMany: vi.fn(),
   levelUpdate: vi.fn(),
+  itemFindMany: vi.fn(),
+  itemUpdate: vi.fn(),
   transaction: vi.fn(),
 }))
 
@@ -31,6 +35,7 @@ const tx = {
   },
   variant: { updateMany: variantUpdateMany },
   inventoryLevel: { findMany: levelFindMany, update: levelUpdate },
+  orderItem: { findMany: itemFindMany, update: itemUpdate },
 }
 
 vi.mock("@/server/db/prisma", () => ({
@@ -70,6 +75,43 @@ describe("markOrderPaidWithStock", () => {
     })
     expect(variantUpdateMany).not.toHaveBeenCalled()
     expect(levelUpdate).toHaveBeenCalledWith({ where: { id: "level-centro" }, data: { stock: { decrement: 2 } } })
+  })
+
+  it("pago de una reserva sin respaldo: el faltante pasa a otra reserva de la talla y no toca el stock", async () => {
+    orderUpdateMany.mockResolvedValue({ count: 1 })
+    orderFindUnique.mockResolvedValue({
+      ...pendingOrder,
+      items: [{ variantId: "variant-a", quantity: 1, unbackedQuantity: 1 }],
+    })
+    itemFindMany.mockResolvedValue([
+      { id: "line-otro", quantity: 1, unbackedQuantity: 0, order: { createdAt: new Date("2026-12-24T10:00:00Z") } },
+    ])
+
+    await markOrderPaidWithStock("order-1")
+
+    expect(itemFindMany).toHaveBeenCalledWith({
+      where: { variantId: "variant-a", orderId: { not: "order-1" }, order: { stockReserved: true } },
+      select: { id: true, quantity: true, unbackedQuantity: true, order: { select: { createdAt: true } } },
+    })
+    expect(itemUpdate).toHaveBeenCalledWith({ where: { id: "line-otro" }, data: { unbackedQuantity: 1 } })
+    expect(variantUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it("pago de una reserva sin respaldo y sin otras reservas: no falla, no descuenta y lo deja en el log", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    orderUpdateMany.mockResolvedValue({ count: 1 })
+    orderFindUnique.mockResolvedValue({
+      ...pendingOrder,
+      items: [{ variantId: "variant-a", quantity: 1, unbackedQuantity: 1 }],
+    })
+    itemFindMany.mockResolvedValue([])
+
+    await expect(markOrderPaidWithStock("order-1")).resolves.toEqual({ id: "order-1", status: "PAID" })
+
+    expect(variantUpdateMany).not.toHaveBeenCalled()
+    expect(itemUpdate).not.toHaveBeenCalled()
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("revisar a mano"))
+    errorSpy.mockRestore()
   })
 
   it("reclama la transición a PAID condicionada al estado previo", async () => {

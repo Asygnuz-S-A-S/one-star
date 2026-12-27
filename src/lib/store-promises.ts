@@ -54,7 +54,8 @@ export function getStorePromises(options: {
   hasWhatsapp: boolean
   returnWindowDays?: number
   customPromises?: unknown
-  freeThreshold?: number
+  /** null = el envío estándar está apagado: no se promete envío gratis. */
+  freeThreshold?: number | null
   delivery?: { min: number; max: number }
 }): StorePromise[] {
   const delivery = options.delivery ?? DELIVERY_BUSINESS_DAYS
@@ -76,7 +77,9 @@ export function getStorePromises(options: {
       id: "shipping",
       icon: "truck",
       title: "Envío a todo Colombia",
-      text: `Gratis en compras desde ${formatCOP(options.freeThreshold ?? STANDARD_SHIPPING_THRESHOLD)}.`,
+      text: options.freeThreshold === null
+        ? "Despachamos con Envía a todo el país."
+        : `Gratis en compras desde ${formatCOP(options.freeThreshold ?? STANDARD_SHIPPING_THRESHOLD)}.`,
     },
     {
       id: "delivery",

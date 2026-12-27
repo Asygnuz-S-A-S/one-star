@@ -7,7 +7,7 @@ import { useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useSession } from "@/lib/auth-client"
 import { useWishlistStore } from "@/store"
 import { PLACEHOLDER_IMAGE_URL } from "@/lib/product-image"
-import { productFrameUrl } from "@/lib/cloudinary-loader"
+import { PRODUCT_PHOTO_SCALE, productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 import QuickAddButton from "./QuickAddButton"
 import type { ColorPalette } from "@/lib/colors"
 import type {
@@ -184,14 +184,14 @@ export default function ProductCard({ id, slug, name, brand, price, salePrice, i
                 key={`frame-${index}`}
                 // Cloudinary recorta el blanco sobrante de cada foto: así todos los tenis
                 // ocupan el mismo ancho de la tarjeta, sin importar el encuadre original.
-                src={src === PLACEHOLDER_IMAGE_URL ? src : productFrameUrl(src)}
+                src={productPhotoSrc(src)}
                 alt={hasRealImages ? `${name} vista ${index + 1}` : `${name} — sin imagen disponible`}
                 fill
                 priority={priority && index === 0}
                 // Con la foto ya recortada al borde, la escala deja el mismo margen en todas.
                 className={`object-contain object-center ${
                   // El leve realce lleva a blanco puro los fondos casi blancos (≈246) de algunas fotos.
-                  src === PLACEHOLDER_IMAGE_URL ? "" : "scale-[0.78] mix-blend-multiply brightness-[1.05] contrast-[1.05] dark:mix-blend-normal dark:filter-none"
+                  src === PLACEHOLDER_IMAGE_URL ? "" : `${PRODUCT_PHOTO_SCALE.card} mix-blend-multiply brightness-[1.05] contrast-[1.05] dark:mix-blend-normal dark:filter-none`
                 } ${index === visibleFrame ? `opacity-100 ${scrubbed ? "motion-safe:animate-[card-frame-in_280ms_cubic-bezier(.22,1,.36,1)]" : ""}` : "opacity-0"}`}
                 sizes="(max-width: 768px) 50vw, 25vw"
               />
@@ -260,11 +260,11 @@ export default function ProductCard({ id, slug, name, brand, price, salePrice, i
                   onClick={(event) => event.stopPropagation()}
                 >
                   <Image
-                    src={productFrameUrl(option.imageUrl)}
+                    src={productPhotoSrc(option.imageUrl)}
                     alt=""
                     fill
                     sizes="40px"
-                    className="object-contain scale-[0.85] mix-blend-multiply brightness-[1.05] contrast-[1.05] dark:mix-blend-normal dark:filter-none"
+                    className={`${productPhotoClassName("thumb")} brightness-[1.05] contrast-[1.05] dark:filter-none`}
                   />
                   {isActive && <span aria-hidden="true" className="absolute inset-x-1.5 bottom-0.5 z-10 h-0.5 rounded-full bg-[var(--store-action)]" />}
                 </Link>

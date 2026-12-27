@@ -42,6 +42,7 @@ import { auth } from "@/lib/auth"
 import { placeOrder } from "@/server/services/order.service"
 import { markCartsRecoveredForEmail } from "@/server/services/abandoned-cart.service"
 import { consumePublicRateLimit } from "@/server/services/public-rate-limit.service"
+import { ShippingMethodUnavailableError } from "@/server/services/shipping-methods.service"
 
 const validCheckoutData: CheckoutData = {
   email: "cliente@example.com",
@@ -182,6 +183,21 @@ describe("createOrder", () => {
 
     expect(result).toMatchObject({ success: false, code: "VALIDATION_ERROR" })
     expect(placeOrder).not.toHaveBeenCalled()
+  })
+
+  it("si el envío elegido se apagó, responde SHIPPING_UNAVAILABLE con el mensaje para el comprador", async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue(null)
+    vi.mocked(placeOrder).mockRejectedValue(
+      new ShippingMethodUnavailableError("El envío express no está disponible en este momento. Elige otra forma de envío.")
+    )
+
+    const result = await createOrder({ ...validCheckoutData, shippingMethod: "express" })
+
+    expect(result).toEqual({
+      success: false,
+      code: "SHIPPING_UNAVAILABLE",
+      error: "El envío express no está disponible en este momento. Elige otra forma de envío.",
+    })
   })
 
   it("rechaza el pedido si no se han aceptado los términos", async () => {

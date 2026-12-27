@@ -59,6 +59,11 @@ vi.mock("@/server/services/email.service", () => ({
   sendOrderReadyForPickupEmail: vi.fn().mockResolvedValue({ success: true }),
 }))
 
+const shippingSwitch = vi.hoisted(() => ({ assertShippingMethodAvailable: vi.fn(async () => {}) }))
+vi.mock("@/server/services/shipping-methods.service", () => ({
+  assertShippingMethodAvailable: shippingSwitch.assertShippingMethodAvailable,
+}))
+
 const giftCardLimits = vi.hoisted(() => ({ value: { minAmount: 20_000, maxAmount: 2_000_000, validityMonths: 12 } }))
 vi.mock("@/server/services/store-settings.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/services/store-settings.service")>()),
@@ -227,6 +232,23 @@ describe("placeOrder", () => {
     mockCreate.mockResolvedValue(rawOrder as never)
     await placeOrder("user-1", orderInput)
     expect(mockCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it("valida que el envío elegido esté encendido antes de crear el pedido", async () => {
+    mockCreate.mockResolvedValue(rawOrder as never)
+
+    await placeOrder("user-1", orderInput)
+
+    expect(shippingSwitch.assertShippingMethodAvailable).toHaveBeenCalledWith(orderInput.shippingMethod, { digitalOnly: false })
+  })
+
+  it("con el envío apagado no crea el pedido ni reserva stock", async () => {
+    shippingSwitch.assertShippingMethodAvailable.mockRejectedValueOnce(
+      new Error("El envío express no está disponible en este momento. Elige otra forma de envío.")
+    )
+
+    await expect(placeOrder("user-1", { ...orderInput, shippingMethod: "express" })).rejects.toThrow(/no está disponible/)
+    expect(mockCreate).not.toHaveBeenCalled()
   })
 
   it("no notifica al ERP mientras el pedido permanece pendiente", async () => {

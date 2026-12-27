@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useReducedMotion } from "motion/react";
 import { safePublicUrl } from "@/lib/safe-url";
 import { clampTickerSeconds, normalizeTickerMessages } from "@/lib/ticker-messages";
+import { formatCOP } from "@/lib/shop-utils";
+import { useHomeDelivery } from "@/components/storefront/ShippingRatesProvider";
 
 interface BannerMessage {
   text: string;
@@ -34,13 +36,19 @@ export default function TopBannerTicker({
   tickerSeconds,
 }: TopBannerTickerProps) {
   const prefersReducedMotion = useReducedMotion();
+  // Respaldo sin banner configurado: el umbral sale de Configuración, y sin envío estándar no se promete envío gratis.
+  const { freeThreshold } = useHomeDelivery();
 
   let displayMessages = normalizeTickerMessages(messages);
   if (displayMessages.length === 0) {
     if (fallbackText) {
       displayMessages = [{ text: fallbackText, url: fallbackBtnUrl }];
     } else {
-      displayMessages = [{ text: "Envío gratis en compras desde $299.900", url: "/sale" }];
+      displayMessages = [
+        freeThreshold !== null
+          ? { text: `Envío gratis en compras desde ${formatCOP(freeThreshold)}`, url: "/sale" }
+          : { text: "Envíos a toda Colombia", url: "/envios-y-devoluciones" },
+      ];
     }
   }
   displayMessages = displayMessages.map(message => ({
