@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { useSession, signOut } from "@/lib/auth-client"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
+import Image from "next/image"
 import {
   getMyProfile,
   updateProfile,
@@ -14,7 +15,7 @@ import { formatDateLong, formatCurrency } from "@/lib/dates"
 import { orderStatusBadge, orderStatusLabel, isPickupShipping } from "@/lib/order-status"
 import OrderTimeline from "@/components/orders/OrderTimeline"
 import type { OrderItemDTO } from "@/server/services/order.service"
-import { PLACEHOLDER_IMAGE_URL } from "@/lib/product-image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 import ClubAccountTab from "@/components/club/ClubAccountTab"
 import { usePreferredBrands } from "@/hooks/usePreferredBrands"
 
@@ -527,12 +528,15 @@ export default function CuentaPage() {
             <div className="flex flex-col gap-3 mb-4">
               {selectedOrder.items.map((item) => (
                 <div key={item.id} className="flex items-center gap-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={item.productImage ?? PLACEHOLDER_IMAGE_URL}
-                    alt={item.productImage ? item.productName : `${item.productName} — sin foto`}
-                    className="w-14 h-14 rounded-lg bg-[#F5F5F5] object-contain"
-                  />
+                  <span className="relative block h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#F5F5F5]">
+                    <Image
+                      src={productPhotoSrc(item.productImage)}
+                      alt={item.productImage ? item.productName : `${item.productName} — sin foto`}
+                      fill
+                      sizes="56px"
+                      className={productPhotoClassName("thumb")}
+                    />
+                  </span>
                   <div className="flex-1">
                     <p className="font-montserrat text-sm text-[#1C1C1C]">{item.productName}</p>
                     <p className="font-montserrat text-xs text-[#4A4A4A]">

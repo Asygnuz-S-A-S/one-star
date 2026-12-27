@@ -4,6 +4,7 @@ import DeliveryOptions, { type PickupStoreOption } from "./DeliveryOptions"
 import { useState, useCallback } from "react"
 import Link from "next/link"
 import Image from "next/image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 import { getColorSwatchStyle } from "@/lib/colors"
 import { useRouter } from "next/navigation"
 import { motion, AnimatePresence, MotionConfig, type Transition, type Variants } from "motion/react"
@@ -447,11 +448,11 @@ export default function ProductInfo({
                     <span className="relative block h-9 w-9 shrink-0 overflow-hidden rounded-store-sm bg-stone-100 dark:bg-stone-800">
                       {option.imageUrl ? (
                         <Image
-                          src={option.imageUrl}
+                          src={productPhotoSrc(option.imageUrl)}
                           alt={option.name}
                           fill
                           sizes="36px"
-                          className="object-contain mix-blend-multiply brightness-[1.05] contrast-[1.05] dark:mix-blend-normal dark:filter-none"
+                          className={`${productPhotoClassName("thumb")} brightness-[1.05] contrast-[1.05] dark:filter-none`}
                         />
                       ) : (
                         <span

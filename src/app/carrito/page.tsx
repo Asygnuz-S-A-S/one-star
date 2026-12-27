@@ -1,6 +1,7 @@
 "use client"
 
 import Image from "next/image"
+import { productPhotoClassName, productPhotoSrc } from "@/lib/product-photo"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
@@ -127,10 +128,10 @@ export default function CarritoPage() {
               <div className="relative w-24 h-24 md:w-28 md:h-28 bg-[#E0E0E0] shrink-0">
                 {item.imageUrl ? (
                   <Image
-                    src={item.imageUrl}
+                    src={productPhotoSrc(item.imageUrl)}
                     alt={item.name}
                     fill
-                    className="object-contain"
+                    className={productPhotoClassName("thumb")}
                     sizes="(max-width: 768px) 96px, 112px"
                   />
                 ) : (
