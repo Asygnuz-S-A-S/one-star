@@ -387,7 +387,7 @@ export const MCP_TOOLS: McpTool[] = [
   tool({
     name: "agregar_fotos_producto",
     description:
-      "Agrega fotos (ya subidas a la biblioteca con subir_imagen o POST /api/mcp/upload, URLs https://res.cloudinary.com/…) al final de la galería del producto con esa referencia (SKU base). La primera queda como principal si no tenía fotos. Las fotos quedan con el color de las tallas del producto (el que tenga más tallas, o el que mandes en color). Con publicar: true (por defecto) lo publica solo si queda con fotos y tiene stock web. Nunca borra fotos, no despublica y no toca precios, variantes ni stock. Sale en vivo: confirma con el usuario antes.",
+      "Agrega fotos (ya subidas a la biblioteca con subir_imagen o POST /api/mcp/upload, URLs https://fotos-onestar.fotos-onestar.workers.dev/… o https://res.cloudinary.com/…) al final de la galería del producto con esa referencia (SKU base). La primera queda como principal si no tenía fotos. Las fotos quedan con el color de las tallas del producto (el que tenga más tallas, o el que mandes en color). Con publicar: true (por defecto) lo publica solo si queda con fotos y tiene stock web. Nunca borra fotos, no despublica y no toca precios, variantes ni stock. Sale en vivo: confirma con el usuario antes.",
     area: "superadmin",
     readOnly: false,
     live: true,
@@ -485,7 +485,7 @@ export const MCP_TOOLS: McpTool[] = [
   tool({
     name: "subir_imagen",
     description:
-      "Sube a Cloudinary (carpeta one-star/productos) una imagen o video desde una URL https pública y la registra en Archivos. Para fotos del computador usa POST /api/mcp/upload.",
+      "Sube al almacenamiento de fotos de la tienda (Cloudflare, carpeta productos) una imagen o video desde una URL https pública y la registra en Archivos. Para fotos del computador usa POST /api/mcp/upload.",
     area: "superadmin",
     readOnly: false,
     live: false,

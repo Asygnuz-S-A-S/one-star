@@ -1,4 +1,10 @@
 import { STOCK_RESERVATION_MAX_HOURS, STOCK_RESERVATION_PAYMENT_MINUTES } from "@/lib/stock-reservation"
+import {
+  planBackingTransfer,
+  planReservationBacking,
+  unitsToReturn,
+  type ReservedLine,
+} from "@/lib/reservation-backing"
 import "server-only"
 import { prisma } from "../db/prisma"
 import type { Prisma, OrderStatus, PaymentStatus, ShippingCarrier } from "@prisma/client"
@@ -47,6 +53,9 @@ export async function createOrderReservingStock(
  * Devuelve a la venta las unidades apartadas por un pedido sin pago. El flag
  * se apaga con un UPDATE condicional: si el pago o otra liberación ya lo
  * consumió, no se suma nada (nunca se devuelve dos veces).
+ * Solo vuelven las unidades respaldadas: las que la última carga de stock dijo
+ * que ya no existen (`unbackedQuantity`) no se suman, o la web ofrecería una
+ * talla fantasma hasta la siguiente carga.
  */
 async function releaseReservedStock(tx: Prisma.TransactionClient, orderId: string): Promise<boolean> {
   const released = await tx.order.updateMany({
@@ -54,12 +63,106 @@ async function releaseReservedStock(tx: Prisma.TransactionClient, orderId: strin
     data: { stockReserved: false },
   })
   if (released.count === 0) return false
-  const items = await tx.orderItem.findMany({ where: { orderId }, select: { variantId: true, quantity: true } })
+  const items = await tx.orderItem.findMany({
+    where: { orderId },
+    select: { variantId: true, quantity: true, unbackedQuantity: true },
+  })
   for (const item of items) {
     if (!item.variantId) continue
-    await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } })
+    const units = unitsToReturn(item)
+    if (units === 0) continue
+    await tx.variant.update({ where: { id: item.variantId }, data: { stock: { increment: units } } })
   }
   return true
+}
+
+type ReservationClient = Prisma.TransactionClient
+
+async function rebalanceReservationBackingWith(
+  tx: ReservationClient,
+  fileStockByVariant: ReadonlyMap<string, number>
+): Promise<number> {
+  const rows = await tx.orderItem.findMany({
+    where: { variantId: { not: null }, order: { stockReserved: true } },
+    select: { id: true, variantId: true, quantity: true, unbackedQuantity: true, order: { select: { createdAt: true } } },
+  })
+  const lines: ReservedLine[] = rows.flatMap((row) =>
+    row.variantId
+      ? [
+          {
+            id: row.id,
+            variantId: row.variantId,
+            quantity: row.quantity,
+            unbackedQuantity: row.unbackedQuantity,
+            orderCreatedAt: row.order.createdAt,
+          },
+        ]
+      : []
+  )
+  const plan = planReservationBacking(lines, fileStockByVariant)
+  for (const change of plan.changes) {
+    // Condicional: si la reserva se liberó o se pagó mientras tanto, la línea ya no se toca.
+    await tx.orderItem.updateMany({
+      where: { id: change.id, order: { stockReserved: true } },
+      data: { unbackedQuantity: change.unbackedQuantity },
+    })
+  }
+  return plan.unbackedUnits
+}
+
+/**
+ * Después de escribir el stock desde un archivo (Mekano, Excel o ERP), recalcula
+ * cuántas unidades apartadas por pedidos sin pagar siguen existiendo en bodega.
+ * `fileStockByVariant` son las existencias del archivo por variante, ANTES de
+ * restar lo apartado. Lo que el archivo ya no respalda queda marcado para que,
+ * al liberar la reserva, no vuelva a la venta. Devuelve las unidades sin respaldo.
+ * Con `tx` corre dentro de esa transacción; si no, abre una propia.
+ */
+export async function rebalanceReservationBacking(
+  fileStockByVariant: ReadonlyMap<string, number>,
+  tx?: ReservationClient
+): Promise<number> {
+  if (fileStockByVariant.size === 0) return 0
+  if (tx) return rebalanceReservationBackingWith(tx, fileStockByVariant)
+  return prisma.$transaction((client) => rebalanceReservationBackingWith(client, fileStockByVariant))
+}
+
+/**
+ * Al pagarse un pedido con unidades sin respaldo, esas unidades se toman de otra
+ * reserva de la misma talla que sí tenía respaldo (las unidades son iguales):
+ * así, si esa otra reserva se libera después, no devuelve una unidad que ya se
+ * vendió. Si no hay otra reserva, es una venta de algo que el último archivo
+ * dio por agotado: se avisa en el log para revisarla a mano.
+ */
+async function transferBackingOnPayment(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  items: ReadonlyArray<{ variantId: string | null; unbackedQuantity: number }>
+): Promise<void> {
+  for (const item of items) {
+    if (!item.variantId || !(item.unbackedQuantity > 0)) continue
+    const others = await tx.orderItem.findMany({
+      where: { variantId: item.variantId, orderId: { not: orderId }, order: { stockReserved: true } },
+      select: { id: true, quantity: true, unbackedQuantity: true, order: { select: { createdAt: true } } },
+    })
+    const { changes, leftover } = planBackingTransfer(
+      item.unbackedQuantity,
+      others.map((other) => ({
+        id: other.id,
+        quantity: other.quantity,
+        unbackedQuantity: other.unbackedQuantity,
+        orderCreatedAt: other.order.createdAt,
+      }))
+    )
+    for (const change of changes) {
+      await tx.orderItem.update({ where: { id: change.id }, data: { unbackedQuantity: change.unbackedQuantity } })
+    }
+    if (leftover > 0) {
+      console.error(
+        `[stock] Pedido ${orderId} pagado con ${leftover} unidad(es) de la variante ${item.variantId} que la última carga de stock dio por agotadas — revisar a mano`
+      )
+    }
+  }
 }
 
 /**
@@ -368,6 +471,7 @@ export async function markOrderPaidWithStock(
       data: { stockReserved: false },
     })
     const alreadyDiscounted = consumedReservation.count === 1
+    if (alreadyDiscounted) await transferBackingOnPayment(tx, id, order.items)
 
     for (const item of order.items) {
       if (!item.variantId) continue

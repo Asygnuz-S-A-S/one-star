@@ -1,25 +1,29 @@
 import "server-only"
 import { IStorageAdapter } from "./ports/storage.port"
 import { CloudinaryAdapter } from "./adapters/cloudinary.adapter"
+import { CloudflareAdapter } from "./adapters/cloudflare.adapter"
 
 let storageAdapterInstance: IStorageAdapter | null = null
 
 /**
  * Factory para obtener el adaptador de Storage correspondiente.
- * 
- * Por defecto usa Cloudinary, pero si a futuro se añade STORAGE_PROVIDER="firebase"
- * u otro, la lógica de resolución se hará aquí sin afectar el resto de la aplicación.
+ *
+ * STORAGE_PROVIDER="cloudflare" sube al Worker `fotos-onestar` (R2). "cloudinary" (por defecto,
+ * por compatibilidad) quedó sin servicio en dic. 2026: la cuenta se deshabilitó.
  */
 export function getStorageAdapter(): IStorageAdapter {
   if (storageAdapterInstance) {
     return storageAdapterInstance
   }
 
-  const provider = process.env.STORAGE_PROVIDER || "cloudinary"
+  const provider = process.env.STORAGE_PROVIDER || (process.env.FOTOS_BASE_URL ? "cloudflare" : "cloudinary")
 
   switch (provider.toLowerCase()) {
     case "cloudinary":
       storageAdapterInstance = new CloudinaryAdapter()
+      break
+    case "cloudflare":
+      storageAdapterInstance = new CloudflareAdapter()
       break
     case "firebase":
       // A futuro: storageAdapterInstance = new FirebaseAdapter()

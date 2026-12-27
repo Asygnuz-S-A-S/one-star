@@ -329,7 +329,7 @@ El sistema de roles administrativos (`SUPER_ADMIN` y `INVENTORY_OPERATOR`) sigue
 | # | Área | Opciones |
 |---|---|---|
 | P1 | **Pasarela de pago** | Resuelto: ePayco, Mercado Pago (Checkout Pro sobre la API de Orders) y Addi (cuotas). Cada una se enciende o apaga en Admin → Configuración → Pasarelas de pago (`StoreSettings.paymentEpaycoEnabled` / `paymentMercadoPagoEnabled` / `paymentAddiEnabled`, todas `true` por defecto; `payment-gateways.service.ts`). Apagada = no se ofrece en el checkout, no se muestra el widget de Addi y `start*PaymentAction` rechaza pagos nuevos; no afecta pagos hechos ni webhooks. El servicio no deja guardar sin al menos una pasarela encendida y con credenciales. Ver «Integración con Mercado Pago» |
-| P2 | **Carga de imágenes** | ✅ Cloudinary — `POST /api/upload` acepta multipart y retorna `secure_url` |
+| P2 | **Carga de imágenes** | ✅ Cloudflare (Worker `fotos-onestar` + R2, desde dic. 2026; antes Cloudinary) — `POST /api/upload` acepta multipart y retorna la URL pública |
 | P3 | **Email transaccional** | Resend vs SendGrid vs SMTP propio para confirmaciones de pedido |
 | P4 | **ERP concreto a conectar** | Arquitectura agnóstica ya construida. Definir qué ERP usar y activar su adaptador |
 | P5 | **WhatsApp Business** | Cloud API Meta vs Twilio; trigger en nuevo pedido |
@@ -501,13 +501,25 @@ nombres, fotos o publicación. Para todo lo demás sigue el importador de Excel.
   vendida) y el colchón `STOCK_SYNC_SAFETY_BUFFER`. Una venta ya registrada en el
   ERP dentro de la ventana se resta dos veces: queda una unidad de menos hasta que
   pasa la ventana, nunca una de más.
+- **Reservas sin respaldo** (`src/lib/reservation-backing.ts`,
+  `rebalanceReservationBacking`): si el archivo trae menos unidades que las
+  apartadas por pedidos sin pagar (se vendieron en la tienda física), el faltante
+  queda en `OrderItem.unbackedQuantity`, empezando por los pedidos más nuevos. Al
+  liberar la reserva (vencida, rechazada o abandonada) solo vuelven a la venta las
+  unidades respaldadas; antes volvían todas y la web mostraba una talla fantasma
+  hasta el siguiente cargue (caso del pedido #AYL4TCG2, dic. 2026). Se recalcula
+  desde cero en cada cargue, también en las tallas cuyo stock no cambia, y lo hacen
+  igual el importador de Excel y la sincronización del ERP. Si se paga un pedido con
+  unidades sin respaldo, el faltante pasa a otra reserva de la misma talla; si no
+  hay ninguna, el pago se aprueba igual (nunca stock negativo) y queda un
+  `console.error` «revisar a mano». La respuesta trae `unbackedReservations`.
 - **Bloqueos (409, no se escribe nada):** `erp_owner` (el ERP gobierna el
   catálogo), `stale` (`generatedAt` más viejo que `STOCK_SYNC_MAX_AGE_MINUTES`) y
   `mass_zero` (más del 30 % de las tallas con stock, y al menos 25, quedarían
   en 0: casi siempre es un archivo incompleto; se fuerza con `force: true`).
 - **Respuesta:** `received`, `matched`, `updated`, `unchanged`, `wentToZero`,
   `backInStock`, `notFoundCount`/`notFound`, `notInFileCount`/`notInFile`,
-  `duplicatedSkus`, `heldBack` y `storesMirrored`. Con cambios, revalida
+  `duplicatedSkus`, `heldBack`, `unbackedReservations` y `storesMirrored`. Con cambios, revalida
   `/productos` y `/admin/productos`.
 
 ### Validación
@@ -760,7 +772,15 @@ MERCADOPAGO_ACCESS_TOKEN=APP_USR-... # Access Token (solo servidor). Pruebas en 
 MERCADOPAGO_WEBHOOK_SECRET=...       # "Firma secreta" de Configuración de Webhooks (evento Order). Sin ella el webhook responde 503
 MERCADOPAGO_MAX_INSTALLMENTS=12      # Opcional: máximo de cuotas con tarjeta (1 a 36)
 
-# Cloudinary (carga de imágenes de productos — ver src/app/api/upload/route.ts)
+# Almacenamiento de fotos (src/server/storage — /api/upload, /api/mcp/upload, subir_imagen, PDF legales)
+# Desde dic. 2026 todo se sube al Worker `fotos-onestar` de Cloudflare (bucket R2 detrás):
+# PUT {FOTOS_BASE_URL}/u/{carpeta}/{nombre}.{ext} con "Authorization: Bearer {FOTOS_UPLOAD_SECRET}".
+# Las fotos JPG/PNG/AVIF/WebP se convierten a WebP (lado largo máx. 2400 px) con el sharp que trae Next;
+# GIF, video y PDF suben tal cual. Si STORAGE_PROVIDER no está y FOTOS_BASE_URL sí, se usa Cloudflare.
+STORAGE_PROVIDER=cloudflare      # "cloudflare" (recomendado) o "cloudinary" (cuenta deshabilitada, solo compatibilidad)
+FOTOS_BASE_URL=https://fotos-onestar.fotos-onestar.workers.dev  # Host del Worker (también en src/lib/store-photo-host.ts)
+FOTOS_UPLOAD_SECRET=...          # Mismo valor que el secreto UPLOAD_SECRET del Worker (solo servidor)
+# Cloudinary (solo compatibilidad; la cuenta ljyyhmry está deshabilitada y su API responde "disabled customer")
 CLOUDINARY_CLOUD_NAME=...        # Nombre del cloud (Dashboard > Settings)
 CLOUDINARY_API_KEY=...           # API Key
 CLOUDINARY_API_SECRET=...        # API Secret (solo servidor)

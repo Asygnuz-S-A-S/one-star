@@ -80,8 +80,11 @@ services:
       # ── Correos transaccionales (Resend) ──
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-One Star <onboarding@resend.dev>}
-      # ── Almacenamiento de imágenes (Cloudinary) ──
-      # Sin estas tres, /api/upload responde 503 y el admin no deja subir fotos.
+      # ── Almacenamiento de imágenes (Cloudflare; Cloudinary queda solo por compatibilidad) ──
+      # Sin FOTOS_BASE_URL + FOTOS_UPLOAD_SECRET el admin no deja subir fotos.
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-}
+      FOTOS_BASE_URL: ${FOTOS_BASE_URL:-}
+      FOTOS_UPLOAD_SECRET: ${FOTOS_UPLOAD_SECRET:-}
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}

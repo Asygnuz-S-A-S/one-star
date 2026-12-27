@@ -32,7 +32,7 @@ import {
   type ErpInventoryLevelRow,
 } from "@/server/repositories/erp-catalog.repository"
 import { ensureErpStoreLocations } from "@/server/repositories/store.repository"
-import { getReservedQuantities } from "@/server/repositories/order.repository"
+import { getReservedQuantities, rebalanceReservationBacking } from "@/server/repositories/order.repository"
 import { applyErpColorFamilyKeyUpdates } from "@/server/repositories/erp-color-family.repository"
 import { getErpSyncSchedule } from "@/server/services/erp-sync-scheduler.service"
 import type { ErpSyncInterval } from "@/lib/erp-sync-schedule"
@@ -225,6 +225,8 @@ async function runCatalogSync(options: CatalogSyncOptions): Promise<ERPCatalogSy
     }
 
     const reservedUnits = await getReservedQuantities()
+    // Existencias del ERP (antes de restar lo apartado) de las tallas que ya existían.
+    const erpStockByVariant = new Map<string, number>()
 
     // Buscar la categoría "Por Defecto" o crearla para asignar nuevos productos
     let defaultCategory = await findDefaultImportCategory()
@@ -347,6 +349,7 @@ async function runCatalogSync(options: CatalogSyncOptions): Promise<ERPCatalogSy
 
         let variantId: string
         if (existingVariant) {
+          erpStockByVariant.set(existingVariant.id, variantItem.stock)
           await updateCatalogVariant(existingVariant.id, {
             erpId: variantItem.erpId,
             stock: Math.max(0, variantItem.stock - (reservedUnits.get(existingVariant.id) ?? 0)),
@@ -383,6 +386,9 @@ async function runCatalogSync(options: CatalogSyncOptions): Promise<ERPCatalogSy
         key: group.colorFamilyKey ?? null,
       })
     }
+
+    // Lo apartado que el ERP ya no respalda no vuelve a la venta si ese pedido no se paga.
+    await rebalanceReservationBacking(erpStockByVariant)
 
     await fillMissingCatalogProductGenders(genderCandidates)
     const colorFamilyResult = await applyErpColorFamilyKeyUpdates(colorFamilyKeyUpdates)

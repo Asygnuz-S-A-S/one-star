@@ -5,7 +5,7 @@ import { matchCrossSellRefs, parseCrossSellRefs } from "@/lib/cross-sell"
 import { slugify } from "@/lib/utils"
 import type { Gender, Prisma } from "@prisma/client"
 import { prisma } from "@/server/db/prisma"
-import { getReservedQuantities } from "@/server/repositories/order.repository"
+import { getReservedQuantities, rebalanceReservationBacking } from "@/server/repositories/order.repository"
 import type { ProductForImport } from "@/server/repositories/product.repository"
 import type {
   PlannedGroup,
@@ -128,6 +128,8 @@ export async function persistProductImport(
   let newVariants = 0
   let updatedVariants = 0
   const reservedUnits = await getReservedQuantities()
+  // Existencias del archivo (antes de restar lo apartado) de las tallas que ya existían.
+  const fileStockByVariant = new Map<string, number>()
 
   await prisma.$transaction(
     async (tx) => {
@@ -312,6 +314,7 @@ export async function persistProductImport(
         // Variantes y niveles de inventario web (storeLocationId = null)
         for (const v of group.variants) {
           if (v.kind === "update" && v.existingVariantId) {
+            fileStockByVariant.set(v.existingVariantId, v.row.stock)
             await tx.variant.update({
               where: { id: v.existingVariantId },
               data: {
@@ -403,6 +406,9 @@ export async function persistProductImport(
           await tx.product.update({ where: { id: plan.productId }, data: { crossSells: { set: ids.map((id) => ({ id })) } } })
         }
       }
+
+      // Lo apartado que el archivo ya no respalda no vuelve a la venta si ese pedido no se paga.
+      await rebalanceReservationBacking(fileStockByVariant, tx)
     },
     { timeout: 120_000, maxWait: 10_000 }
   )

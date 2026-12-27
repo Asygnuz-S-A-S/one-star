@@ -1,9 +1,13 @@
+import { CLOUDFLARE_PHOTOS_HOST, CLOUDINARY_PHOTOS_HOST } from "./store-photo-host"
+
 export const NEXT_IMAGE_REMOTE_PATTERNS: Array<{
   protocol: "https"
   hostname: string
 }> = [
   { protocol: "https", hostname: "images.unsplash.com" },
-  { protocol: "https", hostname: "res.cloudinary.com" },
+  { protocol: "https", hostname: CLOUDINARY_PHOTOS_HOST },
+  // Fotos de producto y banners en Cloudflare (desde dic. 2026, cuando se deshabilitó Cloudinary).
+  { protocol: "https", hostname: CLOUDFLARE_PHOTOS_HOST },
   { protocol: "https", hostname: "nb.scene7.com" },
   { protocol: "https", hostname: "static.nike.com" },
 ]
