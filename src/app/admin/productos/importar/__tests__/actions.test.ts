@@ -35,8 +35,18 @@ vi.mock("@/server/services/store-inventory.service", () => ({
   })),
 }))
 
-import { previewProductImportAction, applyProductImportAction, copyWebStockToStoresAction } from "../actions"
+vi.mock("@/server/services/product-photo-download.service", () => ({
+  listPhotoDownloadBrands: vi.fn(async () => [{ id: "b1", name: "New Balance", products: 11 }]),
+}))
+
+import {
+  previewProductImportAction,
+  applyProductImportAction,
+  copyWebStockToStoresAction,
+  getPhotoDownloadBrandsAction,
+} from "../actions"
 import { setPhysicalStoreStock } from "@/server/services/store-inventory.service"
+import { listPhotoDownloadBrands } from "@/server/services/product-photo-download.service"
 import { requireAdmin } from "@/server/auth/require-admin"
 import { previewProductImport, applyProductImport } from "@/server/services/product-import.service"
 
@@ -174,5 +184,27 @@ describe("copyWebStockToStoresAction", () => {
     vi.mocked(requireAdmin).mockRejectedValueOnce(new Error("No autorizado."))
     await expect(copyWebStockToStoresAction()).resolves.toEqual({ success: false, error: "No autorizado." })
     expect(setPhysicalStoreStock).not.toHaveBeenCalled()
+  })
+})
+
+describe("getPhotoDownloadBrandsAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("exige permiso de inventario y devuelve las marcas con fotos", async () => {
+    const result = await getPhotoDownloadBrandsAction()
+
+    expect(requireAdmin).toHaveBeenCalledWith("inventory")
+    expect(result).toEqual({ success: true, data: [{ id: "b1", name: "New Balance", products: 11 }] })
+  })
+
+  it("sin permiso no consulta las marcas", async () => {
+    vi.mocked(requireAdmin).mockRejectedValueOnce(new Error("No autorizado."))
+
+    const result = await getPhotoDownloadBrandsAction()
+
+    expect(result).toEqual({ success: false, error: "No autorizado." })
+    expect(listPhotoDownloadBrands).not.toHaveBeenCalled()
   })
 })
