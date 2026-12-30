@@ -28,6 +28,14 @@ import { buildVocabulary, correctQueryTypos } from "@/lib/search-typos"
 export interface AssistantOtherColorDTO {
   color: string
   name: string
+  /**
+   * Precio vigente de ESTE color (puede tener un descuento distinto al del producto principal).
+   * Sin estos campos el bot le ponía a un color el precio de otro (70s café a $419.000 en vez de
+   * $300.300). Solo aparecen si se conoce el precio.
+   */
+  price?: number
+  originalPrice?: number | null
+  salePrice?: number | null
   sizesAvailable: string[]
   url: string
   imageUrl: string
@@ -111,14 +119,34 @@ export interface AssistantStockResponse {
 }
 
 /** Lo mínimo de un producto de la familia de color para ofrecerlo como otro color. */
+type MoneyLike = number | { toNumber(): number } | null | undefined
+
 interface ColorSiblingLike {
   id: string
   slug: string
   name: string
+  basePrice?: MoneyLike
+  isOnSale?: boolean | null
+  salePrice?: MoneyLike
   isPublished?: boolean | null
   availableOnline?: boolean | null
   variants: { size: string; color: string | null; stock: number | null }[]
   images: { url: string }[]
+}
+
+function toMoney(value: MoneyLike): number | null {
+  if (value === null || value === undefined) return null
+  const n = typeof value === "number" ? value : value.toNumber()
+  return Number.isFinite(n) ? n : null
+}
+
+/** Precio vigente con la misma regla del producto principal: si hay descuento, manda salePrice. */
+function siblingPrice(sibling: ColorSiblingLike): Pick<AssistantOtherColorDTO, "price" | "originalPrice" | "salePrice"> {
+  const base = toMoney(sibling.basePrice)
+  if (base === null) return {}
+  const sale = toMoney(sibling.salePrice)
+  const hasSale = Boolean(sibling.isOnSale && sale && sale > 0)
+  return { price: hasSale ? (sale as number) : base, originalPrice: hasSale ? base : null, salePrice: hasSale ? sale : null }
 }
 
 function productUrl(baseUrl: string, slug: string): string {
@@ -154,6 +182,7 @@ function mapOtherColors(
     result.push({
       color: inStock[0].color || "",
       name: sibling.name,
+      ...siblingPrice(sibling),
       sizesAvailable: Array.from(new Set(inStock.map((v) => v.size))),
       url: productUrl(baseUrl, sibling.slug),
       imageUrl,
