@@ -136,6 +136,9 @@ describe("assistant.service", () => {
       expect(p.otherColors[0]).toEqual({
         color: "Verde",
         name: "Tenis Vans Asher Verde",
+        price: 249900,
+        originalPrice: null,
+        salePrice: null,
         sizesAvailable: ["8", "9"],
         url: "https://onestar.com.co/productos/vans-asher-verde",
         imageUrl: cld("p-verde"),
@@ -442,6 +445,61 @@ describe("assistant.service", () => {
 
       expect(spy).toHaveBeenCalledTimes(1)
       expect(result.total).toBe(0)
+    })
+  })
+
+  describe("precio de los otros colores", () => {
+    it("cada color trae su propio precio y descuento, no el del producto principal", async () => {
+      type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+      const negra = {
+        id: "p-negra", slug: "162050C", name: "BOTA CONVERSE CHUCK TAYLOR 70S NEGRA", brandName: "Converse", brand: "Converse",
+        basePrice: 419000, isOnSale: false, salePrice: null, gender: "UNISEX", category: { id: "c", name: "Lifestyle", slug: "lifestyle" },
+        images: [], variants: [{ id: "v", sku: "162050C_9", size: "9", color: "NEGRO", stock: 2 }],
+        colorSiblings: [
+          {
+            id: "p-cafe", slug: "A15967C", name: "BOTA CONVERSE CHUCK TAYLOR 70S CAFE UNISEX", basePrice: 429000, isOnSale: true, salePrice: 300300,
+            images: [], variants: [{ id: "c9", sku: "A15967C_9", size: "9", color: "CAFE", stock: 4 }],
+          },
+          {
+            id: "p-verde", slug: "A15971C", name: "BOTA CHUCK TAYLOR 70S VERDE PISTACHO UNISEX", basePrice: 419000, isOnSale: true, salePrice: 0,
+            images: [], variants: [{ id: "g9", sku: "A15971C_9", size: "9", color: "VERDE", stock: 1 }],
+          },
+          {
+            id: "p-sin-precio", slug: "X1", name: "OTRO COLOR SIN PRECIO",
+            images: [], variants: [{ id: "x9", sku: "X1_9", size: "9", color: "AZUL", stock: 1 }],
+          },
+        ],
+      } as unknown as productService.ProductDTO
+      vi.spyOn(productService, "getProducts").mockResolvedValueOnce({ products: [negra], total: 1 } as unknown as GetProductsResult)
+
+      const result = await searchAssistantProducts({ q: "70s", limit: 5 }, "https://tiendaonestar.com")
+      const [cafe, verde, sinPrecio] = result.products[0].otherColors
+
+      expect(result.products[0].price).toBe(419000)
+      expect(cafe).toMatchObject({ name: "BOTA CONVERSE CHUCK TAYLOR 70S CAFE UNISEX", price: 300300, originalPrice: 429000, salePrice: 300300 })
+      expect(verde).toMatchObject({ price: 419000, originalPrice: null, salePrice: null }) // descuento en 0 no cuenta
+      expect(sinPrecio).not.toHaveProperty("price")
+    })
+
+    it("en consultar stock los otros colores también traen su precio (valores Decimal de Prisma)", async () => {
+      const dec = (n: number) => ({ toNumber: () => n })
+      vi.spyOn(assistantRepo, "findProductForStockCheck").mockResolvedValue({
+        id: "p-negra", slug: "162050C", name: "BOTA CONVERSE CHUCK TAYLOR 70S NEGRA", basePrice: dec(419000), isOnSale: false, salePrice: null,
+        images: [], variants: [{ id: "v9", sku: "162050C_9", size: "9", color: "NEGRO", stock: 2 }],
+        colorFamily: {
+          products: [
+            {
+              id: "p-cafe", slug: "A15967C", name: "BOTA CONVERSE CHUCK TAYLOR 70S CAFE UNISEX", isPublished: true,
+              basePrice: dec(429000), isOnSale: true, salePrice: dec(300300),
+              images: [], variants: [{ size: "9", color: "CAFE", stock: 4 }],
+            },
+          ],
+        },
+      } as never)
+
+      const result = await checkAssistantStock({ product: "162050C", size: "9" }, "https://tiendaonestar.com")
+
+      expect(result?.otherColors?.[0]).toMatchObject({ price: 300300, originalPrice: 429000, salePrice: 300300 })
     })
   })
 
