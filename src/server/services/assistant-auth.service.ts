@@ -49,11 +49,13 @@ const ORDER_FAILED_WINDOW_MS = 60 * 60 * 1000 // 1 hora
 /**
  * Rutas del asistente de WhatsApp donde se permite únicamente POST.
  * Todas las demás rutas de `/api/assistant/*` solo permiten GET.
+ * Toda ruta nueva que exporte POST debe agregarse aquí; si no, responde 405 siempre.
  */
 export const POST_ALLOWED_ASSISTANT_PATHS = new Set([
   "/api/assistant/leads",
   "/api/assistant/leads/event",
   "/api/assistant/leads/link",
+  "/api/assistant/checkout-link",
 ])
 
 function resolveNormalizedPathname(url: string): string {

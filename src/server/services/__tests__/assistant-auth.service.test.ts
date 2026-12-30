@@ -42,7 +42,7 @@ describe("assistant-auth.service", () => {
     }
   })
 
-  it("permite POST únicamente en /api/assistant/leads, /api/assistant/leads/event y /api/assistant/leads/link", async () => {
+  it("permite POST únicamente en las rutas de leads y en /api/assistant/checkout-link", async () => {
     process.env.ASSISTANT_API_KEY = "test-secret-key"
     vi.spyOn(publicRateLimitService, "consumePublicRateLimit").mockResolvedValue({
       allowed: true,
@@ -52,6 +52,7 @@ describe("assistant-auth.service", () => {
       "/api/assistant/leads",
       "/api/assistant/leads/event",
       "/api/assistant/leads/link",
+      "/api/assistant/checkout-link",
     ]) {
       const postReq = new Request(`https://onestar.com.co${path}`, {
         method: "POST",
