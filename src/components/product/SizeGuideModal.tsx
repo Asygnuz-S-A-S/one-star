@@ -10,6 +10,8 @@ export interface BrandSizeGuide {
   sizeGuideWomenUrl?: string | null
   sizeGuideKidsUrl?: string | null
   sizeGuideNote?: string | null
+  /** Guía propia de esta referencia (admin → Guías de tallas). Si viene, reemplaza la de la marca. */
+  referenceGuide?: { name: string; imageUrl: string; note?: string | null } | null
 }
 
 export interface SizeGuideModalProps {
@@ -19,7 +21,7 @@ export interface SizeGuideModalProps {
   initialGender?: string | null
 }
 
-type GenderTab = "HOMBRE" | "MUJER" | "NINOS"
+type GenderTab = "UNISEX" | "HOMBRE" | "MUJER" | "NINOS"
 
 const MEN_SIZE_TABLE = [
   { eu: "38.5", us: "6",    uk: "5.5",  cm: "24" },
@@ -71,8 +73,13 @@ export default function SizeGuideModal({ isOpen, onClose, brand, initialGender }
   const previousActiveElementRef = useRef<HTMLElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
 
+  const referenceGuide = brand?.referenceGuide ?? null
+  // Pestaña Unisex solo para productos unisex de una marca con guía general / unisex.
+  const hasUnisexTab = (initialGender ?? "").toUpperCase() === "UNISEX" && Boolean(brand?.sizeGuideImageUrl)
+
   const resolveInitialTab = (): GenderTab => {
     const g = (initialGender ?? "").toUpperCase()
+    if (g === "UNISEX" && hasUnisexTab) return "UNISEX"
     if (g === "MUJER" || g === "NINA") return "MUJER"
     if (g === "NINO" || g === "INFANTIL" || g === "BEBE") return "NINOS"
     return "HOMBRE"
@@ -126,10 +133,16 @@ export default function SizeGuideModal({ isOpen, onClose, brand, initialGender }
 
   if (!isOpen) return null
 
-  const title = brand?.name ? `Guía de Tallas — ${brand.name}` : "Guía de Tallas"
+  const title = referenceGuide
+    ? `Guía de Tallas — ${referenceGuide.name}`
+    : brand?.name
+    ? `Guía de Tallas — ${brand.name}`
+    : "Guía de Tallas"
 
   // Resolver imagen por género o fallback general
   const getTabCustomImage = (): string | null => {
+    if (referenceGuide) return referenceGuide.imageUrl
+    if (activeTab === "UNISEX") return brand?.sizeGuideImageUrl || null
     if (activeTab === "HOMBRE") {
       return brand?.sizeGuideMenUrl || brand?.sizeGuideImageUrl || null
     }
@@ -142,7 +155,7 @@ export default function SizeGuideModal({ isOpen, onClose, brand, initialGender }
   const customImageUrl = getTabCustomImage()
 
   const currentTable =
-    activeTab === "HOMBRE"
+    activeTab === "HOMBRE" || activeTab === "UNISEX"
       ? MEN_SIZE_TABLE
       : activeTab === "MUJER"
       ? WOMEN_SIZE_TABLE
@@ -196,10 +209,16 @@ export default function SizeGuideModal({ isOpen, onClose, brand, initialGender }
           </button>
         </div>
 
-        {/* Gender Tabs */}
+        {/* Gender Tabs (una guía propia de la referencia no tiene pestañas: es una sola tabla) */}
+        {referenceGuide ? (
+          <p className="border-b border-gray-200 bg-gray-50 px-5 py-2.5 font-montserrat text-xs text-[#4A4A4A] dark:border-white/10 dark:bg-black/20 dark:text-gray-300 sm:px-6">
+            Esta referencia tiene su propia tabla de tallas.
+          </p>
+        ) : (
         <div className="flex border-b border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-black/20 px-5 sm:px-6 pt-2">
           {(
             [
+              ...(hasUnisexTab ? [{ id: "UNISEX", label: "Unisex" } as const] : []),
               { id: "HOMBRE", label: "Hombre" },
               { id: "MUJER", label: "Mujer" },
               { id: "NINOS", label: "Niños / Junior" },
@@ -218,6 +237,7 @@ export default function SizeGuideModal({ isOpen, onClose, brand, initialGender }
             </button>
           ))}
         </div>
+        )}
 
         {/* Content Body */}
         <div className="p-4 sm:p-6 space-y-5">
@@ -290,8 +310,15 @@ export default function SizeGuideModal({ isOpen, onClose, brand, initialGender }
             </p>
           </div>
 
+          {/* Nota de la guía propia de la referencia */}
+          {referenceGuide?.note ? (
+            <div className="p-3.5 bg-[#FFF3F3] dark:bg-red-950/20 border border-[#E31C23]/20 dark:border-[#E31C23]/30 text-xs font-montserrat text-[#4A4A4A] dark:text-red-200 rounded-xl">
+              <span className="font-semibold text-[#E31C23]">Nota de calce:</span> {referenceGuide.note}
+            </div>
+          ) : null}
+
           {/* Dynamic Brand Note */}
-          {brand?.sizeGuideNote ? (
+          {!referenceGuide && brand?.sizeGuideNote ? (
             <div className="p-3.5 bg-[#FFF3F3] dark:bg-red-950/20 border border-[#E31C23]/20 dark:border-[#E31C23]/30 text-xs font-montserrat text-[#4A4A4A] dark:text-red-200 rounded-xl">
               <span className="font-semibold text-[#E31C23]">
                 {brand.name ? `Nota de ${brand.name}:` : "Nota de calce:"}
