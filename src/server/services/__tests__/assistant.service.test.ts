@@ -8,11 +8,13 @@ import {
   searchAssistantOrders,
   createAssistantCheckoutLink,
   resolvePublishedVariantForCheckout,
+  resetAssistantVocabularyCache,
 } from "../assistant.service"
 import * as productService from "../product.service"
 import * as leadService from "../lead.service"
 import * as assistantRepo from "../../repositories/assistant.repository"
 import * as trackingModule from "../../shipping/tracking"
+import * as sizeGuideService from "../size-guide.service"
 
 describe("assistant.service", () => {
   beforeEach(() => {
@@ -291,6 +293,155 @@ describe("assistant.service", () => {
       expect(result.products[0].price).toBe(395100)
       expect(result.products[0].originalPrice).toBe(439000)
       expect(result.products[0].salePrice).toBe(395100)
+    })
+  })
+
+  describe("guías de tallas por referencia", () => {
+    const guiaOneStar = {
+      id: "g1", name: "Guía de tallas Converse One Star", brandId: null, brand: null,
+      imageUrl: "https://res.cloudinary.com/demo/one-star.png", chartText: "US | COL | CM\n4 | 35 | 22.5", note: "Calza grande",
+      references: ["A16123"], isActive: true, createdAt: new Date(), updatedAt: new Date(),
+    }
+
+    it("searchAssistantProducts agrega sizeGuide solo al producto que tiene guía propia", async () => {
+      type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+      const producto = (slug: string) => ({
+        id: slug, slug, name: `TENIS CONVERSE ${slug}`, brandName: "Converse", brand: "Converse",
+        basePrice: 300000, isOnSale: false, salePrice: null, gender: "UNISEX", category: { id: "c", name: "Lifestyle", slug: "lifestyle" },
+        images: [], colorSiblings: [], variants: [{ id: `${slug}-7`, sku: `${slug}_7`, size: "7", color: "Negro", stock: 1 }],
+      })
+      vi.spyOn(productService, "getProducts").mockResolvedValueOnce({ products: [producto("A16123C"), producto("162050C")], total: 2 } as unknown as GetProductsResult)
+      vi.spyOn(sizeGuideService, "getActiveSizeGuides").mockResolvedValue([guiaOneStar] as never)
+
+      const result = await searchAssistantProducts({ q: "converse", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(result.products[0].sizeGuide).toEqual({
+        name: "Guía de tallas Converse One Star",
+        chart: "US | COL | CM\n4 | 35 | 22.5",
+        note: "Calza grande",
+        imageUrl: "https://res.cloudinary.com/demo/one-star.png",
+      })
+      expect(result.products[1]).not.toHaveProperty("sizeGuide")
+    })
+
+    it("sin productos no consulta las guías", async () => {
+      vi.spyOn(productService, "getProducts").mockResolvedValue({ products: [], total: 0 } as never)
+      const spy = vi.spyOn(sizeGuideService, "getActiveSizeGuides")
+      await searchAssistantProducts({ q: "nada", limit: 5 }, "https://tiendaonestar.com")
+      expect(spy).not.toHaveBeenCalled()
+    })
+
+    it("checkAssistantStock incluye la guía propia del producto", async () => {
+      vi.spyOn(assistantRepo, "findProductForStockCheck").mockResolvedValue({
+        id: "p1", slug: "A16123C", name: "TENIS CONVERSE ONE STAR", basePrice: 300000, isOnSale: false, salePrice: null,
+        images: [], colorFamily: null, variants: [{ id: "v7", sku: "A16123C_7", size: "7", color: "Negro", stock: 3 }],
+      } as never)
+      vi.spyOn(sizeGuideService, "getActiveSizeGuides").mockResolvedValue([guiaOneStar] as never)
+
+      const result = await checkAssistantStock({ product: "A16123C", size: "7" }, "https://tiendaonestar.com")
+
+      expect(result?.sizeGuide?.name).toBe("Guía de tallas Converse One Star")
+      expect(result?.available).toBe(true)
+    })
+  })
+
+  describe("searchAssistantProducts: búsqueda tolerante", () => {
+    type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+    const vacio = { products: [], total: 0 } as unknown as GetProductsResult
+    const ultrarange = {
+      products: [{
+        id: "p-ur", slug: "VN000EHSEMH", name: "TENIS VANS ULTRARANGE 2.0 SE CARAMELO", brandName: "Vans", brand: "Vans",
+        basePrice: 529000, isOnSale: true, salePrice: 370300, gender: "UNISEX", category: { id: "c", name: "Lifestyle", slug: "lifestyle" },
+        images: [], colorSiblings: [],
+        variants: [{ id: "v7", sku: "VN000EHSEMH_7", size: "7", color: "NARANJA", stock: 2 }],
+      }],
+      total: 1,
+    } as unknown as GetProductsResult
+
+    beforeEach(() => {
+      resetAssistantVocabularyCache()
+    })
+
+    it("corrige la marca mal escrita en el texto y en brand antes de buscar", async () => {
+      const spy = vi.spyOn(productService, "getProducts").mockResolvedValueOnce(ultrarange)
+
+      const result = await searchAssistantProducts({ q: "vasn ultra range", brand: "vanz", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy.mock.calls[0][0]).toMatchObject({ q: "vans ultrarange", marca: "Vans" })
+      expect(result.total).toBe(1)
+      expect(result.note).toBeUndefined()
+    })
+
+    it("si con la marca no hay nada, busca sin marca y avisa que revise la marca", async () => {
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValueOnce(vacio) // "ultrarange" con Skechers
+        .mockResolvedValueOnce(ultrarange) // sin marca
+
+      const result = await searchAssistantProducts({ q: "ultrarange", brand: "Skechers", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(spy.mock.calls[1][0].marca).toBeUndefined()
+      expect(result.total).toBe(1)
+      expect(result.note).toContain("Skechers")
+      expect(result.note).toContain("revisa el campo brand")
+    })
+
+    it("prueba primero sin talla y solo después sin marca", async () => {
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValueOnce(vacio) // con talla y marca
+        .mockResolvedValueOnce(vacio) // sin talla
+        .mockResolvedValueOnce(ultrarange) // sin marca, con talla
+
+      const result = await searchAssistantProducts({ q: "ultrarange", brand: "Hoka", size: "7", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy.mock.calls.map((c) => [c[0].talla, c[0].marca])).toEqual([["7", "Hoka"], [undefined, "Hoka"], ["7", undefined]])
+      expect(result.sizeNotAvailable).toBeUndefined()
+      expect(result.note).toContain("Hoka")
+    })
+
+    it("corrige errores de escritura con las palabras del catálogo cuando no encuentra nada", async () => {
+      const names = vi
+        .spyOn(assistantRepo, "findPublishedProductNames")
+        .mockResolvedValue(["TENIS VANS ULTRARANGE 2.0 SE CARAMELO", "Vans"])
+      const spy = vi
+        .spyOn(productService, "getProducts")
+        .mockResolvedValueOnce(vacio) // "ultrarnge"
+        .mockResolvedValueOnce(ultrarange) // "ultrarange"
+
+      const result = await searchAssistantProducts({ q: "ultrarnge", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy.mock.calls.map((c) => c[0].q)).toEqual(["ultrarnge", "ultrarange"])
+      expect(result.total).toBe(1)
+      expect(result.relaxedQuery).toBe("ultrarange")
+      expect(result.note).toContain("mal escrita")
+
+      // El vocabulario se guarda: la segunda búsqueda no vuelve a leer el catálogo.
+      spy.mockResolvedValueOnce(vacio).mockResolvedValueOnce(ultrarange)
+      await searchAssistantProducts({ q: "ultrarnge", limit: 5 }, "https://tiendaonestar.com")
+      expect(names).toHaveBeenCalledTimes(1)
+    })
+
+    it("si la corrección tampoco encuentra nada, responde vacío sin notas", async () => {
+      vi.spyOn(assistantRepo, "findPublishedProductNames").mockResolvedValue(["TENIS VANS ULTRARANGE"])
+      vi.spyOn(productService, "getProducts").mockResolvedValue(vacio)
+
+      const result = await searchAssistantProducts({ q: "ultrarnge", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(result.total).toBe(0)
+      expect(result.note).toBeUndefined()
+    })
+
+    it("si no puede leer el catálogo para corregir, no falla", async () => {
+      vi.spyOn(assistantRepo, "findPublishedProductNames").mockRejectedValue(new Error("db caída"))
+      const spy = vi.spyOn(productService, "getProducts").mockResolvedValue(vacio)
+
+      const result = await searchAssistantProducts({ q: "clodsurfer", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(result.total).toBe(0)
     })
   })
 

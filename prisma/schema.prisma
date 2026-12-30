@@ -60,8 +60,30 @@ model Brand {
   faqs              Json?
   isActive          Boolean   @default(true)
   products          Product[]
+  sizeGuides        SizeGuide[]
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+}
+
+/// Guía de tallas propia de unas referencias que no calzan como el resto de su marca
+/// (p. ej. "Converse One Star"). Si un producto está en `references`, la ficha y el bot usan
+/// esta guía en vez de la de la marca. `references` guarda códigos de producto (el de la URL
+/// /productos/<código>); "A16123" también reconoce "A16123C".
+model SizeGuide {
+  id         String   @id @default(cuid())
+  name       String
+  brandId    String?
+  brand      Brand?   @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  imageUrl   String
+  /// Tabla en texto para el bot de WhatsApp (p. ej. "US | COL | CM" por línea). Opcional.
+  chartText  String?
+  note       String?
+  references String[] @default([])
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([brandId])
 }
 
 model Product {

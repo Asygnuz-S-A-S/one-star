@@ -33,6 +33,7 @@ export const INVENTORY_OPERATOR_HREFS: ReadonlySet<string> = new Set([
   "/admin/categorias",
   "/admin/marcas",
   "/admin/colores",
+  "/admin/guias-tallas",
 ])
 
 /** Páginas de "Operador de Ventas": pedidos, clientes y leads. Sin catálogo ni configuración. */

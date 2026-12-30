@@ -11,6 +11,7 @@ import { getHomeDeliveryPromise, getPublicStoreInfo, type HomeDeliveryPromise } 
 import { DEFAULT_SHIPPING_METHOD_SWITCHES, DEFAULT_SHIPPING_RATES } from "@/lib/shipping"
 import { getPublicSiteContent, getStorefrontSettings } from "@/server/services/site-content.service"
 import { getBrandDetailById } from "@/server/services/brand.service"
+import { getSizeGuideForProduct } from "@/server/services/size-guide.service"
 import { getProductReviews, getProductReviewStats } from "@/server/services/review.service"
 import ProductDetail from "@/components/product/ProductDetail"
 import MetaViewContent from "@/components/tracking/MetaViewContent"
@@ -86,7 +87,7 @@ export default async function ProductPage({ params, searchParams }: PageProps) {
   if (!product) notFound()
 
   // Consulta secuencial: primero producto, luego dependencias en paralelo
-  const [brandDetail, globalContent, productReviews, productReviewStats, settings, homeDelivery, pickupStores, storefront] = await Promise.all([
+  const [brandDetail, globalContent, productReviews, productReviewStats, settings, homeDelivery, pickupStores, storefront, referenceGuide] = await Promise.all([
     product.brandId ? getBrandDetailById(product.brandId) : null,
     getPublicSiteContent(),
     getProductReviews(product.id),
@@ -95,7 +96,13 @@ export default async function ProductPage({ params, searchParams }: PageProps) {
     getHomeDeliveryPromise().catch(() => FALLBACK_HOME_DELIVERY),
     getPickupStores().catch(() => []),
     getStorefrontSettings(),
+    getSizeGuideForProduct(product),
   ])
+
+  // Guía de tallas: la propia de esta referencia (admin → Guías de tallas) reemplaza la de la marca.
+  const sizeGuideBrand = referenceGuide
+    ? { ...(brandDetail ?? { name: product.brand ?? null }), referenceGuide }
+    : brandDetail
 
   const hasWhatsapp = Boolean(settings?.whatsapp)
   const resolvedContent = resolveProductContent({
@@ -182,7 +189,7 @@ export default async function ProductPage({ params, searchParams }: PageProps) {
           reviewStats={productReviewStats}
           promises={resolvedContent.promises}
           whatsappUrl={whatsappUrl}
-          brand={brandDetail}
+          brand={sizeGuideBrand}
           initialColor={initialColor}
           pickupStores={storeOptions}
           labels={{ addToCart: storefront.addToCartLabel, buyNow: storefront.buyNowLabel, storeStock: storefront.storeStockText }}

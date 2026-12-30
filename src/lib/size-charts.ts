@@ -11,11 +11,8 @@ export const SIZE_CHARTS = `HOKA HOMBRE (COL | US | EU | CM)
 HOKA MUJER (COL | US | EU | CM)
 35|5|36|22 · 35.5|5.5|36.5|22.5 · 36|6|37|23 · 36.5|6.5|37.5|23.5 · 37|7|38|24 · 37.5|7.5|38.5|24.5 · 38|8|39|25 · 38.5|8.5|40|25.5 · 39|9|40.5|26 · 39.5|9.5|41|26.5 · 40|10|42|27
 
-CONVERSE ADULTOS UNISEX (US | COL | CM). En la tienda los Converse de adulto, también los de mujer, se venden en esta talla US unisex.
+CONVERSE ADULTOS UNISEX (US | COL | CM). En la tienda los Converse de adulto, también los de mujer, se venden en esta talla US unisex. La talla que el cliente ve en la web es la talla de la tienda: no se le suma ni se le resta nada.
 3|35|22 · 3.5|36|22.5 · 4|36.5|23 · 4.5|37|23.5 · 5|37.5|24 · 5.5|38|24.5 · 6|38.5|24.5 · 6.5|39|25 · 7|40|25.5 · 7.5|41|26 · 8|41.5|26.5 · 8.5|42|27 · 9|42.5|27.5 · 9.5|43|28 · 10|43.5|28.5 · 10.5|44|29 · 11|44.5|29.5
-
-CONVERSE MUJER (US MUJER | COL | CM). La talla US de mujer es la unisex + 2: para buscar en la tienda, réstale 2 (7 US mujer = talla 5 de la tienda).
-5|35|22 · 5.5|36|22.5 · 6|36.5|23 · 6.5|37|23.5 · 7|37.5|24 · 7.5|38|24.5 · 8|38.5|24.5 · 8.5|39|25
 
 CONVERSE INFANTIL (US KIDS | COL | CM)
 5|21|12.5 · 6|22|13 · 7|23|14 · 8|24|15 · 9|25|15.5 · 10|26|16.5
