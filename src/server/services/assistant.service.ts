@@ -6,6 +6,7 @@ import {
   findProductForStockCheck,
   findPublishedVariantForCheckout,
   findOrdersForAssistant,
+  findPublishedProductNames,
 } from "../repositories/assistant.repository"
 import {
   type AssistantCheckoutLinkInput,
@@ -20,6 +21,8 @@ import { getShippingTrackingAdapter } from "../shipping/tracking"
 import type { TrackingEvent } from "../shipping/tracking"
 import { buildWhatsAppImageUrl } from "@/lib/seo/product-seo"
 import { getActiveSizeGuides, pickSizeGuide, type PublicSizeGuide } from "./size-guide.service"
+import { applySearchAliases } from "@/lib/search-aliases"
+import { buildVocabulary, correctQueryTypos } from "@/lib/search-typos"
 
 /** Otro color publicado y con stock del mismo modelo (misma familia de color). */
 export interface AssistantOtherColorDTO {
@@ -211,30 +214,22 @@ export async function searchAssistantProducts(
 ): Promise<AssistantProductsResponse> {
   const limit = Math.min(5, Math.max(1, query.limit || 5))
 
+  // La gente escribe "vasn", "nb", "old school": se corrige antes de buscar.
+  const aliased = applySearchAliases(query.q, query.brand)
+  const q = aliased.q ? normalizeSearchText(aliased.q) : ""
+
   const filter: AppProductFilter = {
     status: "active",
     hasStock: "yes",
-    ...(query.q ? { q: normalizeSearchText(query.q) } : {}),
-    ...(query.brand ? { marca: query.brand } : {}),
+    ...(q ? { q } : {}),
+    ...(aliased.brand ? { marca: aliased.brand } : {}),
     ...(query.gender ? { genero: query.gender } : {}),
     ...(query.size ? { talla: query.size } : {}),
     ...(query.maxPrice ? { precio_max: String(query.maxPrice) } : {}),
     ...(query.onSale ? { isOnSaleOnly: true } : {}),
   }
 
-  let { result, relaxedQuery } = await searchRelaxingText(filter, limit)
-
-  // Sin nada en la talla pedida: se busca el mismo modelo sin talla para poder decir
-  // "en talla 4 no hay, sí en 7 a 11" en vez de "no hay ese modelo".
-  let sizeNotAvailable: string | undefined
-  if (result.total === 0 && filter.talla) {
-    const retry = await searchRelaxingText({ ...filter, talla: undefined }, limit)
-    if (retry.result.total > 0) {
-      result = retry.result
-      relaxedQuery = retry.relaxedQuery
-      sizeNotAvailable = filter.talla
-    }
-  }
+  const { result, relaxedQuery, notes: fallbackNotes, sizeNotAvailable } = await searchWithFallbacks(filter, limit)
   const sizeForColors = sizeNotAvailable ? undefined : query.size
 
   // Solo se leen las guías por referencia si hay productos que mostrar.
@@ -271,7 +266,7 @@ export async function searchAssistantProducts(
     }
   })
 
-  const notes: string[] = []
+  const notes: string[] = [...fallbackNotes]
   if (sizeNotAvailable) {
     notes.push(
       `No hay stock en talla ${sizeNotAvailable}. Estos productos sí tienen stock en otras tallas (sizesAvailable): dile al cliente que en talla ${sizeNotAvailable} no hay y ofrécele esas tallas. No digas que el modelo no existe.`
@@ -294,6 +289,79 @@ export async function searchAssistantProducts(
  * Busca y, si el texto no encuentra nada, repite quitando la última palabra (hasta 3 veces y nunca
  * por debajo de una palabra): "chuck 70 negro bota" → "chuck 70 negro" → "chuck 70".
  */
+type SearchOutcome = Awaited<ReturnType<typeof searchRelaxingText>> & {
+  notes: string[]
+  sizeNotAvailable?: string
+}
+
+/**
+ * Busca con el filtro y, si no encuentra nada, intenta en este orden (cada intento también
+ * quita palabras del final, ver searchRelaxingText):
+ * 1. Sin talla: para decir "en talla 4 no hay, sí en 7 a 11" en vez de "no hay ese modelo".
+ * 2. Sin marca (con y sin talla): la marca pudo venir mal (el cliente escribió otra o el
+ *    asistente la dedujo mal).
+ * 3. Corrigiendo errores de escritura contra las palabras del catálogo ("ultrarage" →
+ *    "ultrarange"), con las mismas variantes.
+ * Cada intento que encuentra algo deja una nota para el asistente.
+ */
+async function searchWithFallbacks(filter: AppProductFilter, limit: number): Promise<SearchOutcome> {
+  const first = await searchVariants(filter, limit)
+  if (first.result.total > 0 || !filter.q) return first
+
+  const corrected = correctQueryTypos(filter.q, await getCatalogVocabulary())
+  if (!corrected.changed) return first
+  const fixed = await searchVariants({ ...filter, q: corrected.q }, limit)
+  if (fixed.result.total === 0) return first
+  return {
+    ...fixed,
+    relaxedQuery: fixed.relaxedQuery ?? corrected.q,
+    notes: [`La búsqueda "${filter.q}" parecía mal escrita; se buscó "${corrected.q}".`, ...fixed.notes],
+  }
+}
+
+async function searchVariants(filter: AppProductFilter, limit: number): Promise<SearchOutcome> {
+  const variants: Array<{ filter: AppProductFilter; withoutSize: boolean; withoutBrand: boolean }> = [
+    { filter, withoutSize: false, withoutBrand: false },
+  ]
+  if (filter.talla) variants.push({ filter: { ...filter, talla: undefined }, withoutSize: true, withoutBrand: false })
+  if (filter.marca && filter.q) {
+    variants.push({ filter: { ...filter, marca: undefined }, withoutSize: false, withoutBrand: true })
+    if (filter.talla) variants.push({ filter: { ...filter, marca: undefined, talla: undefined }, withoutSize: true, withoutBrand: true })
+  }
+
+  let firstResult: Awaited<ReturnType<typeof searchRelaxingText>> | null = null
+  for (const variant of variants) {
+    const found = await searchRelaxingText(variant.filter, limit)
+    firstResult ??= found
+    if (found.result.total === 0) continue
+    const notes = variant.withoutBrand
+      ? [`Con la marca "${filter.marca}" no hubo resultados; estos se encontraron sin marca: revisa el campo brand de cada producto antes de ofrecerlo.`]
+      : []
+    return { ...found, notes, ...(variant.withoutSize ? { sizeNotAvailable: filter.talla } : {}) }
+  }
+  return { ...(firstResult as Awaited<ReturnType<typeof searchRelaxingText>>), notes: [] }
+}
+
+const VOCABULARY_TTL_MS = 10 * 60 * 1000
+let vocabularyCache: { at: number; words: Set<string> } | null = null
+
+/** Palabras de los nombres de productos publicados y marcas. Se recalcula cada 10 minutos. */
+async function getCatalogVocabulary(): Promise<Set<string>> {
+  if (vocabularyCache && Date.now() - vocabularyCache.at < VOCABULARY_TTL_MS) return vocabularyCache.words
+  try {
+    const words = buildVocabulary(await findPublishedProductNames())
+    vocabularyCache = { at: Date.now(), words }
+    return words
+  } catch {
+    return new Set()
+  }
+}
+
+/** Solo para pruebas: olvida el vocabulario guardado. */
+export function resetAssistantVocabularyCache(): void {
+  vocabularyCache = null
+}
+
 async function searchRelaxingText(
   filter: AppProductFilter,
   limit: number
