@@ -11,9 +11,9 @@ export async function findProductForStockCheck(identifier: string) {
   const trimmed = identifier.trim()
   if (!trimmed) return null
 
-  // 1. Por slug exacto
+  // 1. Por slug exacto (el código del enlace /productos/<código>, en mayúsculas o minúsculas)
   const bySlug = await prisma.product.findFirst({
-    where: { slug: trimmed, isPublished: true },
+    where: { slug: { equals: trimmed, mode: "insensitive" }, isPublished: true },
     include: productInclude,
   })
   if (bySlug) return bySlug
@@ -32,14 +32,29 @@ export async function findProductForStockCheck(identifier: string) {
   })
   if (byVariantSku?.product) return byVariantSku.product
 
-  // 3. Por nombre de producto (búsqueda parcial case-insensitive)
-  const byName = await prisma.product.findFirst({
+  // 3. Por nombre de producto (búsqueda parcial case-insensitive), solo si hay UNO.
+  // Con varios parecidos (el mismo modelo en otro color, por ejemplo) tomar el primero hacía que el
+  // asistente diera el precio o las tallas de otro producto: mejor no devolver nada y que busque.
+  const byName = await prisma.product.findMany({
     where: { name: { contains: trimmed, mode: "insensitive" }, isPublished: true },
     include: productInclude,
+    take: 2,
   })
-  if (byName) return byName
+  if (byName.length === 1) return byName[0]
 
   return null
+}
+
+/**
+ * Nombres de los productos publicados y de sus marcas, para armar el vocabulario con el que se
+ * corrigen errores de escritura en las búsquedas del asistente.
+ */
+export async function findPublishedProductNames(): Promise<string[]> {
+  const rows = await prisma.product.findMany({
+    where: { isPublished: true },
+    select: { name: true, brand: { select: { name: true } } },
+  })
+  return rows.flatMap((row) => [row.name, row.brand?.name ?? ""]).filter(Boolean)
 }
 
 /**
