@@ -258,6 +258,12 @@ esas condiciones para no sobrescribir una edición administrativa concurrente.
   - `sizeGuideImageUrl` y `sizeGuideNote` en el modelo `Brand` (administrables desde `/admin/marcas`).
   - La ficha de producto muestra la guía visual específica de la marca (ej. tabla oficial de Converse o Nike) con nota aclaratoria (ej. "calza medio número más grande").
   - Si la marca no tiene imagen personalizada configurada, el modal recurre a la tabla estándar (CM / EU / US / UK).
+  - Productos `UNISEX` de una marca con guía general / unisex (`sizeGuideImageUrl`) abren en una pestaña «Unisex» con esa imagen.
+- **Guías de tallas por referencia (`SizeGuide`, `/admin/guias-tallas`)**:
+  - Para referencias que calzan distinto al resto de su marca (p. ej. «Converse One Star»). Campos: nombre, marca opcional, imagen, tabla en texto para el bot (`chartText`), nota y `references` (códigos de producto; en Converse vale con o sin la «C» final, sin comparar por prefijo).
+  - Si el producto está en una guía activa, la ficha muestra solo esa tabla (sin pestañas) y la API del asistente (`/api/assistant/products` y `/api/assistant/stock`) devuelve `sizeGuide { name, chart, note, imageUrl }`.
+  - Una referencia no puede estar en dos guías activas. El admin avisa qué referencias no existen en el catálogo.
+  - Lógica en `src/lib/size-guide-match.ts` y `src/server/services/size-guide.service.ts`; acciones con `requireAdmin("inventory")`.
   - Accesibilidad completa: rol `dialog`, `aria-modal="true"`, cierre con tecla `Escape` o clic fuera, bloqueo de scroll del `body`, foco retornado al botón disparador y soporte de pinch-zoom móvil (`touch-auto`).
 - **Reseñas con moderación y destacadas** (`ProductReview`):
   - `isApproved`: las de clientes entran pendientes; solo las aprobadas se publican y puntúan en el SEO del producto. El admin las aprueba, oculta, edita o elimina en `/admin/resenas`.

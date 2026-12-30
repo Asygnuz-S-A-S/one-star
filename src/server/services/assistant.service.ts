@@ -19,6 +19,7 @@ import {
 import { getShippingTrackingAdapter } from "../shipping/tracking"
 import type { TrackingEvent } from "../shipping/tracking"
 import { buildWhatsAppImageUrl } from "@/lib/seo/product-seo"
+import { getActiveSizeGuides, pickSizeGuide, type PublicSizeGuide } from "./size-guide.service"
 
 /** Otro color publicado y con stock del mismo modelo (misma familia de color). */
 export interface AssistantOtherColorDTO {
@@ -51,6 +52,25 @@ export interface AssistantProductDTO {
    * solo los colores que tienen esa talla disponible.
    */
   otherColors: AssistantOtherColorDTO[]
+  /**
+   * Guía de tallas propia de esta referencia (calza distinto al resto de la marca). Si viene,
+   * el asistente usa esta tabla y no la de la marca. Solo aparece cuando existe.
+   */
+  sizeGuide?: AssistantSizeGuideDTO
+}
+
+/** Guía de tallas propia de una referencia, para el asistente. */
+export interface AssistantSizeGuideDTO {
+  name: string
+  /** Tabla en texto (p. ej. "US | COL | CM" por línea), si el equipo la escribió. */
+  chart: string | null
+  note: string | null
+  imageUrl: string
+}
+
+function toAssistantSizeGuide(guide: PublicSizeGuide | null): { sizeGuide?: AssistantSizeGuideDTO } {
+  if (!guide) return {}
+  return { sizeGuide: { name: guide.name, chart: guide.chartText, note: guide.note, imageUrl: guide.imageUrl } }
 }
 
 export interface AssistantProductsResponse {
@@ -84,6 +104,7 @@ export interface AssistantStockResponse {
   whatsappImageUrl?: string
   /** Otros colores del mismo modelo con la talla pedida disponible (solo si hay alguno). */
   otherColors?: AssistantOtherColorDTO[]
+  sizeGuide?: AssistantSizeGuideDTO
 }
 
 /** Lo mínimo de un producto de la familia de color para ofrecerlo como otro color. */
@@ -216,6 +237,8 @@ export async function searchAssistantProducts(
   }
   const sizeForColors = sizeNotAvailable ? undefined : query.size
 
+  // Solo se leen las guías por referencia si hay productos que mostrar.
+  const sizeGuides = result.products.length > 0 ? await getActiveSizeGuides() : []
   const products: AssistantProductDTO[] = result.products.map((prod) => {
     const availableVariants = prod.variants.filter((v) => (v.stock ?? 0) > 0)
     const sizes = Array.from(new Set(availableVariants.map((v) => v.size)))
@@ -244,6 +267,7 @@ export async function searchAssistantProducts(
       imageUrl: prod.images[0]?.url || "",
       whatsappImageUrl: whatsappImage(prod.images[0]?.url),
       otherColors: mapOtherColors(prod.colorSiblings ?? [], prod.id, baseUrl, sizeForColors),
+      ...toAssistantSizeGuide(pickSizeGuide(prod, sizeGuides)),
     }
   })
 
@@ -314,11 +338,12 @@ export async function checkAssistantStock(
   const url = productUrl(baseUrl, product.slug)
 
   // Fotos y otros colores solo se agregan si existen, para no cambiar la respuesta de siempre.
-  const extras: Pick<AssistantStockResponse, "whatsappImageUrl" | "otherColors"> = {}
+  const extras: Pick<AssistantStockResponse, "whatsappImageUrl" | "otherColors" | "sizeGuide"> = {}
   const mainImage = product.images?.[0]?.url
   if (mainImage) extras.whatsappImageUrl = buildWhatsAppImageUrl(mainImage)
   const otherColors = mapOtherColors(product.colorFamily?.products ?? [], product.id, baseUrl, query.size)
   if (otherColors.length > 0) extras.otherColors = otherColors
+  Object.assign(extras, toAssistantSizeGuide(pickSizeGuide(product, await getActiveSizeGuides())))
 
   if (!matchingVariant) {
     return {

@@ -13,6 +13,7 @@ import * as productService from "../product.service"
 import * as leadService from "../lead.service"
 import * as assistantRepo from "../../repositories/assistant.repository"
 import * as trackingModule from "../../shipping/tracking"
+import * as sizeGuideService from "../size-guide.service"
 
 describe("assistant.service", () => {
   beforeEach(() => {
@@ -291,6 +292,55 @@ describe("assistant.service", () => {
       expect(result.products[0].price).toBe(395100)
       expect(result.products[0].originalPrice).toBe(439000)
       expect(result.products[0].salePrice).toBe(395100)
+    })
+  })
+
+  describe("guías de tallas por referencia", () => {
+    const guiaOneStar = {
+      id: "g1", name: "Guía de tallas Converse One Star", brandId: null, brand: null,
+      imageUrl: "https://res.cloudinary.com/demo/one-star.png", chartText: "US | COL | CM\n4 | 35 | 22.5", note: "Calza grande",
+      references: ["A16123"], isActive: true, createdAt: new Date(), updatedAt: new Date(),
+    }
+
+    it("searchAssistantProducts agrega sizeGuide solo al producto que tiene guía propia", async () => {
+      type GetProductsResult = Awaited<ReturnType<typeof productService.getProducts>>
+      const producto = (slug: string) => ({
+        id: slug, slug, name: `TENIS CONVERSE ${slug}`, brandName: "Converse", brand: "Converse",
+        basePrice: 300000, isOnSale: false, salePrice: null, gender: "UNISEX", category: { id: "c", name: "Lifestyle", slug: "lifestyle" },
+        images: [], colorSiblings: [], variants: [{ id: `${slug}-7`, sku: `${slug}_7`, size: "7", color: "Negro", stock: 1 }],
+      })
+      vi.spyOn(productService, "getProducts").mockResolvedValueOnce({ products: [producto("A16123C"), producto("162050C")], total: 2 } as unknown as GetProductsResult)
+      vi.spyOn(sizeGuideService, "getActiveSizeGuides").mockResolvedValue([guiaOneStar] as never)
+
+      const result = await searchAssistantProducts({ q: "converse", limit: 5 }, "https://tiendaonestar.com")
+
+      expect(result.products[0].sizeGuide).toEqual({
+        name: "Guía de tallas Converse One Star",
+        chart: "US | COL | CM\n4 | 35 | 22.5",
+        note: "Calza grande",
+        imageUrl: "https://res.cloudinary.com/demo/one-star.png",
+      })
+      expect(result.products[1]).not.toHaveProperty("sizeGuide")
+    })
+
+    it("sin productos no consulta las guías", async () => {
+      vi.spyOn(productService, "getProducts").mockResolvedValue({ products: [], total: 0 } as never)
+      const spy = vi.spyOn(sizeGuideService, "getActiveSizeGuides")
+      await searchAssistantProducts({ q: "nada", limit: 5 }, "https://tiendaonestar.com")
+      expect(spy).not.toHaveBeenCalled()
+    })
+
+    it("checkAssistantStock incluye la guía propia del producto", async () => {
+      vi.spyOn(assistantRepo, "findProductForStockCheck").mockResolvedValue({
+        id: "p1", slug: "A16123C", name: "TENIS CONVERSE ONE STAR", basePrice: 300000, isOnSale: false, salePrice: null,
+        images: [], colorFamily: null, variants: [{ id: "v7", sku: "A16123C_7", size: "7", color: "Negro", stock: 3 }],
+      } as never)
+      vi.spyOn(sizeGuideService, "getActiveSizeGuides").mockResolvedValue([guiaOneStar] as never)
+
+      const result = await checkAssistantStock({ product: "A16123C", size: "7" }, "https://tiendaonestar.com")
+
+      expect(result?.sizeGuide?.name).toBe("Guía de tallas Converse One Star")
+      expect(result?.available).toBe(true)
     })
   })
 

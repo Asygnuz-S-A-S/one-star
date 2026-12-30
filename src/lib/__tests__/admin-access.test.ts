@@ -16,6 +16,7 @@ describe("canAccessAdminPath", () => {
       "/admin/categorias",
       "/admin/marcas",
       "/admin/colores/",
+      "/admin/guias-tallas",
     ]) {
       expect(canAccessAdminPath("INVENTORY_OPERATOR", p), p).toBe(true)
     }
@@ -53,6 +54,7 @@ describe("canAccessAdminPath", () => {
       "/admin/categorias",
       "/admin/marcas",
       "/admin/colores",
+      "/admin/guias-tallas",
       "/admin/cupones",
       "/admin/usuarios",
       "/admin/configuracion",

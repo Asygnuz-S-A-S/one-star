@@ -171,6 +171,15 @@ const navGroups = [
           </svg>
         ),
       },
+      {
+        label: "Guías de tallas",
+        href: "/admin/guias-tallas",
+        icon: (
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 7h18v10H3zM7 7v4M11 7v6M15 7v4M19 7v6" />
+          </svg>
+        ),
+      },
     ]
   },
   {
